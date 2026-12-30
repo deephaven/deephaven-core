@@ -227,7 +227,7 @@ Filtering with [`where`](../reference/table-operations/filter/where.md) creates 
 [Sorting](../reference/table-operations/sort/sort.md) usually creates a new [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html) for the result. When a static source is already in the requested order, the result keeps the parent's [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html). The shape of a new sorted [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html) depends on the source:
 
 - For a static or [blink](./table-types.md#specialization-3-blink) source, it is flat. Its row keys run contiguously from 0 to the row count minus 1.
-- For any other [refreshing](./table-types.md) source, it starts as one contiguous range of row keys placed in the middle of the row key space, leaving room on both sides. As updates crowd a region, the engine opens gaps between rows and places later rows in those gaps in sorted order, so it rarely has to renumber many existing rows.
+- For any other [refreshing](./table-types.md) source, it starts as evenly spaced groups of row keys in the middle of the row key space. There are unused row keys within the groups, between the groups, and on both sides of them. To insert a row in sorted order, the engine usually moves only the rows between it and the nearest unused keys. When updates crowd a region, the engine spreads out that region's rows to make more room. As a result, the engine rarely has to renumber many existing rows.
 
 When it creates a new [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html), [sorting](../reference/table-operations/sort/sort.md) applies a [`RowRedirection`](/core/javadoc/io/deephaven/engine/table/impl/util/RowRedirection.html) to the parent's [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html)s so the rows appear in the new order.
 
@@ -333,6 +333,8 @@ This is the technical foundation of [Live Dataframes](#the-live-data-stack). A t
 > "You don't have to be an engineer to be a racing driver, but you do have to have Mechanical Sympathy." <br/> _— Jackie Stewart, racing driver_
 
 Mechanical sympathy means writing software that works with the hardware and runtime underneath it rather than against them. One of our favorite blogs explains the term and its rationale in [Why Mechanical Sympathy?](https://mechanical-sympathy.blogspot.com/2011/07/why-mechanical-sympathy.html). As systems programmers, we know it's best to use our tools the way their designers intended. These tools include the JVM, the host OS, I/O subsystems, and the CPU. We've optimized our query engine with this principle in mind, and we continue to refine it.
+
+This section covers how the engine does its work quickly. [Delivering high performance](./high-performance.md) explains how it avoids work in the first place.
 
 ### Key observations
 
@@ -523,6 +525,7 @@ Deephaven Community Core is modular by design. Modularity follows modern best pr
 - [What is Barrage?](./what-is-barrage.md)
 - [Core API design](./deephaven-core-api.md)
 - [Parallelizing queries](./query-engine/parallelization.md)
+- [Delivering high performance](./high-performance.md)
 - [Deephaven Enterprise overview](/enterprise/docs/enterprise-overview)
 
 ### How-to guides

@@ -1049,6 +1049,10 @@
                 "path": "conceptual/deephaven-design.md"
               },
               {
+                "label": "Delivering high performance",
+                "path": "conceptual/high-performance.md"
+              },
+              {
                 "label": "The Table API",
                 "path": "conceptual/table-api.md"
               },
