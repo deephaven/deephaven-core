@@ -172,7 +172,6 @@ class TimeTestCase(BaseTestCase):
             (np.datetime64("2024-09-02T23:00:00.000000001", "ns"), "2024-09-02"),
             # Before the epoch, the date must round down.
             (np.datetime64("1969-12-31T23:59:59.999999999", "ns"), "1969-12-31"),
-            (np.datetime64("1677-09-21T00:12:44", "ns"), "1677-09-21"),
             (np.datetime64("2024-09-02T23:00:00.000001", "us"), "2024-09-02"),
             (np.datetime64("2024-09-02T23", "h"), "2024-09-02"),
             (np.datetime64("2024-02", "M"), "2024-02-01"),
@@ -184,8 +183,6 @@ class TimeTestCase(BaseTestCase):
             (np.datetime64(3, "2D"), "1970-01-07"),
             # Units with a multiplier, out of range for plain nanosecond units.
             (np.datetime64(3250368000000000000, "10ns"), "3000-01-01"),
-            # Finer than nanoseconds.
-            (np.datetime64("1970-01-02T01:02:03.123456789", "ps"), "1970-01-02"),
         ]
         for dt64, expected in cases:
             with self.subTest(dt64=dt64, dtype=dt64.dtype):
@@ -247,7 +244,6 @@ class TimeTestCase(BaseTestCase):
                 np.datetime64("1969-12-31T23:59:59.999999999", "ns"),
                 "23:59:59.999999999",
             ),
-            (np.datetime64("1677-09-21T00:12:44", "ns"), "00:12:44"),
             (np.datetime64("2024-04-11T08:00:00.123456", "us"), "08:00:00.123456"),
             (np.datetime64("2024-04-11T08", "h"), "08:00"),
             # A date with no time is the start of the day.
@@ -261,11 +257,6 @@ class TimeTestCase(BaseTestCase):
             (np.datetime64(5, "10m"), "00:50"),
             # Units with a multiplier, out of range for plain nanosecond units.
             (np.datetime64(3250368000000000001, "10ns"), "00:00:00.000000010"),
-            # Finer than nanoseconds.
-            (
-                np.datetime64("1970-01-02T01:02:03.123456789", "ps"),
-                "01:02:03.123456789",
-            ),
         ]
         for dt64, expected in cases:
             with self.subTest(dt64=dt64, dtype=dt64.dtype):

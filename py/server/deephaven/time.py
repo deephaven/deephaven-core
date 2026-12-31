@@ -43,19 +43,6 @@ _JSimpleDateFormat = jpy.get_type("java.text.SimpleDateFormat")
 
 _NANOS_PER_SECOND = 1000000000
 _NANOS_PER_MICRO = 1000
-# The number of each NumPy datetime64 unit in a day.
-_NP_UNITS_PER_DAY = {
-    "D": 1,
-    "h": 24,
-    "m": 24 * 60,
-    "s": 86400,
-    "ms": 86400 * 10**3,
-    "us": 86400 * 10**6,
-    "ns": 86400 * 10**9,
-    "ps": 86400 * 10**12,
-    "fs": 86400 * 10**15,
-    "as": 86400 * 10**18,
-}
 
 TimeZoneLike: TypeAlias = (
     TimeZone | str | datetime.tzinfo | datetime.datetime | pandas.Timestamp
@@ -346,22 +333,6 @@ def to_j_time_zone(tz: TimeZoneLike | None) -> TimeZone | None:
         raise DHError(e) from e
 
 
-def _split_np_datetime64(dt: numpy.datetime64) -> tuple[int, int]:
-    """
-    Splits a numpy.datetime64 that is not NaT into the number of days since the epoch and the nanoseconds since the
-    start of that day. Units finer than nanoseconds are truncated to nanoseconds.
-    """
-    unit, multiplier = numpy.datetime_data(dt)
-    if unit in ("Y", "M", "W"):
-        dt = dt.astype("datetime64[D]")
-        unit, multiplier = "D", 1
-    # Use Python integers, which can't overflow. Converting to another NumPy unit can overflow, and older NumPy versions
-    # then return a wrong value with no error.
-    units_per_day = _NP_UNITS_PER_DAY[unit]
-    days, rest = divmod(int(dt.astype(numpy.int64)) * multiplier, units_per_day)
-    return days, rest * _NP_UNITS_PER_DAY["ns"] // units_per_day
-
-
 def to_j_local_date(dt: LocalDateLike | None) -> LocalDate | None:
     """
     Converts a date time value to a Java LocalDate.
@@ -394,8 +365,8 @@ def to_j_local_date(dt: LocalDateLike | None) -> LocalDate | None:
         ):
             return _JLocalDate.of(dt.year, dt.month, dt.day)
         elif isinstance(dt, numpy.datetime64):
-            epoch_day, _ = _split_np_datetime64(dt)
-            return _JLocalDate.ofEpochDay(epoch_day)
+            epoch_day = dt.astype("datetime64[D]").astype(numpy.int64)
+            return _JLocalDate.ofEpochDay(int(epoch_day))
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> LocalDate"
@@ -447,8 +418,9 @@ def to_j_local_time(dt: LocalTimeLike | None) -> LocalTime | None:
                 dt.hour, dt.minute, dt.second, dt.microsecond * _NANOS_PER_MICRO
             )
         elif isinstance(dt, numpy.datetime64):
-            _, nano_of_day = _split_np_datetime64(dt)
-            return _JLocalTime.ofNanoOfDay(nano_of_day)
+            time_of_day = dt - dt.astype("datetime64[D]")
+            nano_of_day = time_of_day.astype("timedelta64[ns]").astype(numpy.int64)
+            return _JLocalTime.ofNanoOfDay(int(nano_of_day))
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> LocalTime"
