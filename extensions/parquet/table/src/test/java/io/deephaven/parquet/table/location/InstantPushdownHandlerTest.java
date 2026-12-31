@@ -351,15 +351,17 @@ public class InstantPushdownHandlerTest {
     }
 
     /**
-     * {@link DateTimeUtils#epochNanos(Instant)} wraps an {@link Instant} far before 1677 around instead of rejecting
-     * it, and this one lands on {@code Long.MAX_VALUE} -- where a NANOS statistic may stand, and where one beyond 2262
-     * saturates. Taken as it converts, an inverted match on it would exclude a row group of nothing else, though every
-     * row differs from it; the handler declines the value instead.
+     * {@link DateTimeUtils#epochNanos(Instant)} rejects an {@link Instant} outside the range of epoch nanoseconds, so
+     * the handler declines the value rather than failing the filter. Unchecked arithmetic would convert this ancient
+     * one to {@code Long.MAX_VALUE} -- where a NANOS statistic may stand, and where one beyond 2262 saturates -- and an
+     * inverted match on it would then exclude a row group of nothing else, though every row differs from it.
      */
     @Test
-    public void matchValueThatWrapsAroundIsDeclined() {
+    public void matchValueOutsideTheNanosRangeIsDeclined() {
         final Instant ancient = Instant.ofEpochSecond(-2_197_108_676_271_213L, 511);
-        assertEquals(Long.MAX_VALUE, DateTimeUtils.epochNanos(ancient));
+        final Instant future = Instant.parse("3000-01-01T00:00:00Z");
+        assertThrows(DateTimeUtils.DateTimeOverflowException.class, () -> DateTimeUtils.epochNanos(ancient));
+        assertThrows(DateTimeUtils.DateTimeOverflowException.class, () -> DateTimeUtils.epochNanos(future));
         final long sentinelMillis = Instant.parse("9999-12-31T00:00:00Z").toEpochMilli();
 
         for (final Statistics<?> stats : List.of(
@@ -367,26 +369,27 @@ public class InstantPushdownHandlerTest {
                 instantStats(LogicalTypeAnnotation.TimeUnit.MILLIS, sentinelMillis, sentinelMillis),
                 instantStats(LogicalTypeAnnotation.TimeUnit.MICROS, sentinelMillis * 1_000L,
                         sentinelMillis * 1_000L))) {
-            assertTrue(evaluate(new MatchFilter(MatchOptions.INVERTED, "t", ancient), stats));
-            assertTrue(evaluate(new MatchFilter(MatchOptions.REGULAR, "t", ancient), stats));
+            for (final Instant value : List.of(ancient, future)) {
+                assertTrue(evaluate(new MatchFilter(MatchOptions.INVERTED, "t", value), stats));
+                assertTrue(evaluate(new MatchFilter(MatchOptions.REGULAR, "t", value), stats));
+            }
         }
     }
 
     /**
-     * DH-23756, PD-008: NANOS statistics at the top of the {@code long} range are legal epoch nanoseconds, but the
-     * evaluator used to round-trip them through {@link Instant}, and {@link DateTimeUtils#epochNanos(Instant)} cannot
-     * convert the top ~0.855 s back. They are now used as they are.
+     * DH-23756, PD-008: NANOS statistics at the top of the {@code long} range, in its last partial second, are legal
+     * epoch nanoseconds and are used as they are.
      */
     @Test
     public void nanosStatisticsAtTheTopOfTheLongRangePrune() {
-        final long firstRejected = 9_223_372_036_000_000_000L;
+        final long lastSecond = 9_223_372_036_000_000_000L;
         for (final long max : new long[] {
-                firstRejected, firstRejected + 500_000_000L, Long.MAX_VALUE - 1, Long.MAX_VALUE}) {
-            final Statistics<?> stats = instantStats(LogicalTypeAnnotation.TimeUnit.NANOS, firstRejected, max);
+                lastSecond, lastSecond + 500_000_000L, Long.MAX_VALUE - 1, Long.MAX_VALUE}) {
+            final Statistics<?> stats = instantStats(LogicalTypeAnnotation.TimeUnit.NANOS, lastSecond, max);
             assertFalse("before, max " + max,
                     evaluate(new InstantRangeFilter("t", 0L, 1_000_000L, true, true), stats));
             assertTrue("overlapping, max " + max,
-                    evaluate(new InstantRangeFilter("t", firstRejected, Long.MAX_VALUE, true, true), stats));
+                    evaluate(new InstantRangeFilter("t", lastSecond, Long.MAX_VALUE, true, true), stats));
             assertFalse("match just below, max " + max, evaluate(new MatchFilter(MatchOptions.REGULAR, "t",
                     Instant.ofEpochSecond(9_223_372_035L, 999_999_999L)), stats));
         }

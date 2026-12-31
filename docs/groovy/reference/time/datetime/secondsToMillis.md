@@ -24,7 +24,7 @@ The number of seconds to convert to milliseconds.
 
 The number of milliseconds as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if the input is [`NULL_LONG`](../../query-language/types/nulls.md).
 
-The method does not check for overflow. If the result does not fit in a `long`, the returned value is incorrect.
+Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if the input is more than about 292 million years in either direction, because the result does not fit in a `long`.
 
 ## Examples
 
