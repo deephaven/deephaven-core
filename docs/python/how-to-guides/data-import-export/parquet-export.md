@@ -13,6 +13,9 @@ By default, Deephaven tables are written to Parquet files using `SNAPPY` compres
 > [!NOTE]
 > Some of the code in this guide writes data to S3. Take care to replace the S3 authentication details with the correct values for your S3 instance.
 
+> [!NOTE]
+> Some S3-compatible stores reject the checksums that Deephaven sends with uploads by default. If writes fail with a checksum error, see [Why do S3 writes fail with a checksum error?](../../reference/community-questions/s3-checksum-errors.md).
+
 First, create some tables that will be used for the examples in this guide.
 
 ```python test-set=1 order=grades,math_grades,science_grades,history_grades docker-config=minio

@@ -4,7 +4,7 @@ airlift = "2.0.3"
 arrow = "18.3.0"
 autoservice = "1.1.1"
 avro = "1.12.1"
-awssdk = "2.29.52"
+awssdk = "2.61.6"
 aws-s3-tables-catalog-for-iceberg = "0.1.8"
 
 # Note: when bumping Calcite version, see if we still need the version constraint for json-smart
@@ -124,6 +124,7 @@ autoservice-compiler = { module = "com.google.auto.service:auto-service", versio
 avro = { module = "org.apache.avro:avro", version.ref = "avro" }
 
 awssdk-bom = { module = "software.amazon.awssdk:bom", version.ref = "awssdk"}
+awssdk-apache-client = { module = "software.amazon.awssdk:apache-client" }
 awssdk-crt-client = { module = "software.amazon.awssdk:aws-crt-client" }
 awssdk-glue = { module = "software.amazon.awssdk:glue" }
 awssdk-s3 = { module = "software.amazon.awssdk:s3" }
@@ -371,5 +372,3 @@ spockframework-core = { module = "org.spockframework:spock-core", version.ref = 
 
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:junit-jupiter", version.ref = "testcontainers" }
-testcontainers-localstack = { module = "org.testcontainers:localstack", version.ref = "testcontainers" }
-testcontainers-minio = { module = "org.testcontainers:minio", version.ref = "testcontainers" }
