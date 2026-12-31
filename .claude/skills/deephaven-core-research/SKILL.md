@@ -96,17 +96,7 @@ For architecture questions, build a mental model:
 3. **Data flow** — How does data move between modules?
 4. **Configuration flow** — Where are settings defined, stored, and consumed?
 
-**Common architectural patterns:**
-```
-Configuration flow:
-props/**/*.prop files or environment → Configuration/ utilities → Runtime component
-
-gRPC service flow:
-proto/proto-backplane-grpc/*.proto → generated Java → server/src/.../server/**/*ServiceGrpcImpl.java → java-client/ or py/client/
-
-Table update flow:
-Source data change → UpdateGraph cycle → TableUpdateListener.onUpdate → Downstream table update → Barrage → UI refresh
-```
+**Common architectural patterns:** see **Common patterns** in the appendix for the configuration, gRPC service, and table update flows.
 
 ## 6. Trace features end-to-end
 
@@ -137,17 +127,14 @@ User calls table.where("Price > 100") in py/client/pydeephaven
 
 For historical context or debugging:
 
-// turbo
 ```bash
 git log --oneline -n 20 -- {path}
 ```
 
-// turbo
 ```bash
 git blame {file} | head -50
 ```
 
-// turbo
 ```bash
 git log -S "{symbol}" --oneline -n 10
 ```
@@ -162,16 +149,7 @@ git log -S "{symbol}" --oneline -n 10
 - What problem did it solve? (linked issues)
 - Has it been refactored? (multiple significant commits)
 
-## 8. Validate your understanding
-
-Before reporting, verify your mental model:
-
-1. **Can you explain it simply?** If not, you don't understand it yet.
-2. **Do the tests confirm your understanding?** Read test cases for expected behavior.
-3. **Are there edge cases you haven't considered?** Check error handling paths.
-4. **Would your explanation survive code review?** Be precise, not hand-wavy.
-
-## 9. Synthesize findings
+## 8. Synthesize findings
 
 Report comprehensively:
 
