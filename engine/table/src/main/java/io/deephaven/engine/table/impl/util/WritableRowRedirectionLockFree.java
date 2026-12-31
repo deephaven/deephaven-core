@@ -111,7 +111,9 @@ import org.jetbrains.annotations.NotNull;
  *
  * The 'updates' map remembers the capacity it reached, so the array allocated for the next generation is sized for the
  * previous one rather than regrowing from the initial capacity through successive rehashes. Only the size is
- * remembered, not the array, so the storage of a large update cycle is reclaimable while the map sits empty.
+ * remembered, not the array, so the storage of a large update cycle is reclaimable while the map sits empty. The
+ * remembered capacity decays over cycles that use little of it, so one large cycle does not size the arrays of all the
+ * small cycles that follow.
  *
  * That takes care of the transition from Update to Idle. Regarding the transition from Idle to Update, the caller does
  * not have any special responsibility, but the first call to put() inside an Update generation causes a new

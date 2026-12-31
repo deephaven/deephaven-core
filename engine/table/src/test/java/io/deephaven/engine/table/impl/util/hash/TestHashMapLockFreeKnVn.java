@@ -172,6 +172,88 @@ public class TestHashMapLockFreeKnVn {
     }
 
     /**
+     * After one large generation, small generations separated by capacity-retaining resets give the capacity back
+     * gradually, and end near what they use.
+     */
+    @Test
+    public void retainedCapacityDecaysAfterASpike() {
+        for (final Shape shape : Shape.values()) {
+            for (final double loadFactor : LOAD_FACTORS) {
+                final String name = shape + " " + loadFactor;
+                final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10, loadFactor, -1);
+                fill(map, 100_000);
+                final int spikeCapacity = map.capacity();
+                map.resetToNullRetainingCapacity();
+
+                int previousCapacity = spikeCapacity;
+                for (int generation = 0; generation < 100; ++generation) {
+                    fill(map, 5);
+                    final int capacity = map.capacity();
+                    assertTrue(name, capacity <= previousCapacity);
+                    if (generation < 4) {
+                        // Gradual: a few small generations keep most of the capacity.
+                        assertTrue(name, capacity > spikeCapacity / 2);
+                    }
+                    previousCapacity = capacity;
+                    map.resetToNullRetainingCapacity();
+                }
+                assertTrue(name + ": " + previousCapacity, previousCapacity < 64);
+            }
+        }
+    }
+
+    /**
+     * Generations whose sizes vary by less than a factor of two never rehash once the largest has been seen, however
+     * long the small ones run.
+     */
+    @Test
+    public void retainedCapacityLeavesHeadroom() {
+        for (final Shape shape : Shape.values()) {
+            for (final double loadFactor : LOAD_FACTORS) {
+                final String name = shape + " " + loadFactor;
+                final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10, loadFactor, -1);
+                fill(map, 100_000);
+                map.resetToNullRetainingCapacity();
+                for (int generation = 0; generation < 100; ++generation) {
+                    fill(map, 1000);
+                    map.resetToNullRetainingCapacity();
+                }
+                final NullableLongLongMap.ScalarAccess cursor = new NullableLongLongMap.ScalarAccess(map);
+                cursor.put(1, 1);
+                final int settledCapacity = map.capacity();
+                for (int key = 2; key <= 1900; ++key) {
+                    cursor.put(key, key);
+                }
+                assertEquals(name, settledCapacity, map.capacity());
+            }
+        }
+    }
+
+    /**
+     * A retained capacity never decays below the capacity requested at construction.
+     */
+    @Test
+    public void retainedCapacityKeepsTheInitialCapacity() {
+        for (final Shape shape : Shape.values()) {
+            final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10_000, 0.5, -1);
+            fill(map, 1);
+            final int initialCapacity = map.capacity();
+            for (int generation = 0; generation < 50; ++generation) {
+                map.resetToNullRetainingCapacity();
+                fill(map, 1);
+                assertEquals(shape.name(), initialCapacity, map.capacity());
+            }
+        }
+    }
+
+    private static void fill(final NullableLongLongMap map, final int numKeys) {
+        final NullableLongLongMap.ScalarAccess cursor = new NullableLongLongMap.ScalarAccess(map);
+        for (int key = 1; key <= numKeys; ++key) {
+            cursor.put(key, key);
+        }
+    }
+
+    /**
      * Every array carries its own shape: the header's tag is the bucket width, or SHAPE_TAG_EMPTY for the sentinel,
      * through allocation, growth, and reset — and the reciprocal keeps its place at the very end.
      */

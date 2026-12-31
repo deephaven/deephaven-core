@@ -20,7 +20,8 @@ public interface NullableLongLongMap {
     /**
      * Empty the map and release its backing array, as {@link #resetToNull()} does, but remember the capacity the map
      * had reached so that the next allocation is made at that size instead of regrowing from the initial capacity
-     * through successive rehashes. Like {@link #resetToNull()} and unlike {@link #clear()}, this never writes into the
+     * through successive rehashes. A remembered capacity much larger than the map's contents needed decays a little with
+     * each such reset, down to the initial capacity at the least. Like {@link #resetToNull()} and unlike {@link #clear()}, this never writes into the
      * array a concurrent reader might be probing, so it is safe to call while unsynchronized readers are active.
      */
     void resetToNullRetainingCapacity();
