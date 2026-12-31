@@ -4,6 +4,7 @@
 package io.deephaven.engine.table.impl.util;
 
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.table.impl.util.hash.NullableLongLongMap;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.updategraph.LogicalClock;
@@ -13,6 +14,7 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 import java.util.Arrays;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -30,14 +32,78 @@ public class RowRedirectionLockFreeTest {
     private static final long oneBillion = 1000000000L;
     private static final int testDurationInSeconds = 15;
 
+    /**
+     * What the writer does in a generation, as a function of the generation's number, so that readers can work out what
+     * to expect: it puts some of the keys [0, numKeys) and removes the rest.
+     */
+    private interface Generations {
+        int numKeys(long generation);
+
+        int numKeysToInsert(long generation, Random rng);
+    }
+
     @Test
     public void testRowRedirection() throws InterruptedException {
-        final WritableRowRedirectionLockFree index = new RowRedirectionLockFreeFactory().createRowRedirection(10);
+        runReadersAndWriter(new RowRedirectionLockFreeFactory().createRowRedirection(10), new Generations() {
+            @Override
+            public int numKeys(final long generation) {
+                return (int) (generation * 1000 + 1000);
+            }
+
+            @Override
+            public int numKeysToInsert(final long generation, final Random rng) {
+                return rng.nextInt(numKeys(generation));
+            }
+        });
+    }
+
+    /**
+     * An occasional large generation among small ones, so that the baseline map repeatedly grows and then gives its
+     * capacity back under the readers.
+     */
+    @Test
+    public void testRowRedirectionGrowsAndShrinks() throws InterruptedException {
+        final int numKeys = 10_000;
+        final NullableLongLongMap baseline = WritableRowRedirectionLockFree.createMapWithCapacity(10);
+        final AtomicInteger shrinks = new AtomicInteger();
+        final MutableInt lastCapacity = new MutableInt();
+        runReadersAndWriter(new RowRedirectionLockFreeFactory().createRowRedirection(baseline), new Generations() {
+            @Override
+            public int numKeys(final long generation) {
+                return numKeys;
+            }
+
+            @Override
+            public int numKeysToInsert(final long generation, final Random rng) {
+                return generation % 40 == 0 ? numKeys : rng.nextInt(20);
+            }
+        }, () -> {
+            final int capacity = baseline.capacity();
+            if (capacity < lastCapacity.get()) {
+                shrinks.incrementAndGet();
+            }
+            lastCapacity.set(capacity);
+        });
+        System.out.printf("The baseline shrank %d times%n", shrinks.get());
+        assertTrue(shrinks.get() > 1);
+    }
+
+    private static void runReadersAndWriter(final WritableRowRedirectionLockFree index, final Generations generations)
+            throws InterruptedException {
+        runReadersAndWriter(index, generations, () -> {
+        });
+    }
+
+    /**
+     * @param afterGeneration run by the writer after each generation is committed
+     */
+    private static void runReadersAndWriter(final WritableRowRedirectionLockFree index, final Generations generations,
+            final Runnable afterGeneration) throws InterruptedException {
         index.startTrackingPrevValues();
         final long initialStep = ExecutionContext.getContext().getUpdateGraph().clock().currentStep();
-        Writer writer = new Writer("writer", initialStep, index);
-        Reader r0 = new Reader("reader0", initialStep, index);
-        Reader r1 = new Reader("reader1", initialStep, index);
+        Writer writer = new Writer("writer", initialStep, index, generations, afterGeneration);
+        Reader r0 = new Reader("reader0", initialStep, index, generations);
+        Reader r1 = new Reader("reader1", initialStep, index, generations);
 
         // Run one iteration of the writer so the prev values exist.
         writer.doOneIteration();
@@ -77,14 +143,16 @@ public class RowRedirectionLockFreeTest {
         protected final String name;
         protected final long initialStep;
         protected final WritableRowRedirectionLockFree index;
+        protected final Generations generations;
         protected int numIterations;
         protected volatile boolean cancelled;
         protected volatile RuntimeException caughtException;
 
-        protected RWBase(String name, long initialStep, WritableRowRedirectionLockFree index) {
+        protected RWBase(String name, long initialStep, WritableRowRedirectionLockFree index, Generations generations) {
             this.name = name;
             this.initialStep = initialStep;
             this.index = index;
+            this.generations = generations;
             this.numIterations = 0;
             this.cancelled = false;
         }
@@ -119,8 +187,8 @@ public class RowRedirectionLockFreeTest {
 
         protected final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
 
-        Reader(String name, long initialStep, WritableRowRedirectionLockFree index) {
-            super(name, initialStep, index);
+        Reader(String name, long initialStep, WritableRowRedirectionLockFree index, Generations generations) {
+            super(name, initialStep, index, generations);
             goodIdleCycles = 0;
             goodUpdateCycles = 0;
             badIdleCycles = 0;
@@ -136,9 +204,9 @@ public class RowRedirectionLockFreeTest {
             final LogicalClock.State state = LogicalClock.getState(logicalClockStartValue);
             final long step = state == LogicalClock.State.Updating ? stepFromCycle - 1 : stepFromCycle;
 
-            final int keysInThisGeneration = (int) ((step - initialStep) * 1000 + 1000);
+            final int keysInThisGeneration = generations.numKeys(step - initialStep);
             final Random rng = new Random(step);
-            final int numKeysToInsert = rng.nextInt(keysInThisGeneration);
+            final int numKeysToInsert = generations.numKeysToInsert(step - initialStep, rng);
             long[] keys = fillAndShuffle(rng, keysInThisGeneration);
             final WritableRowRedirectionLockFree ix = index;
 
@@ -209,8 +277,12 @@ public class RowRedirectionLockFreeTest {
     private static class Writer extends RWBase {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
 
-        Writer(String name, long initialStep, WritableRowRedirectionLockFree index) {
-            super(name, initialStep, index);
+        private final Runnable afterGeneration;
+
+        Writer(String name, long initialStep, WritableRowRedirectionLockFree index, Generations generations,
+                Runnable afterGeneration) {
+            super(name, initialStep, index, generations);
+            this.afterGeneration = afterGeneration;
         }
 
         @Override
@@ -219,9 +291,9 @@ public class RowRedirectionLockFreeTest {
             // A bit of a waste because we only look at the first 'numKeysToInsert' keys, but that's ok.
             updateGraph.runWithinUnitTestCycle(() -> {
                 final long step = updateGraph.clock().currentStep();
-                keysInThisGeneration.set((int) ((step - initialStep) * 1000 + 1000));
+                keysInThisGeneration.set(generations.numKeys(step - initialStep));
                 final Random rng = new Random(step);
-                final int numKeysToInsert = rng.nextInt(keysInThisGeneration.get());
+                final int numKeysToInsert = generations.numKeysToInsert(step - initialStep, rng);
                 // A bit of a waste because we only look at the first 'numKeysToInsert' keys, but that's ok.
                 long[] keys = fillAndShuffle(rng, keysInThisGeneration.get());
                 final WritableRowRedirectionLockFree ix = index;
@@ -235,6 +307,8 @@ public class RowRedirectionLockFreeTest {
                     ix.remove(key);
                 }
             });
+
+            afterGeneration.run();
 
             // waste some time doing something else
             final WritableRowRedirectionLockFree privateIndex =

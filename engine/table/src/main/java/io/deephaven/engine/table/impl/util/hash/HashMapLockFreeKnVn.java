@@ -89,9 +89,28 @@ final class HashMapLockFreeKnVn implements NullableLongLongMapTestAccessors {
         Assert.eq(hs.size(), "hs.size()", 4, "4");
     }
 
-    // The entry capacity for the next backing array allocation. Starts at the construction-time request, and is
-    // raised by resetToNullRetainingCapacityImpl() to the capacity the map had reached.
+    /**
+     * The shift that sets how fast a remembered capacity decays: each step gives up 1/2^3 = 1/8 of it. See
+     * {@link #decay}.
+     */
+    private static final int CAPACITY_DECAY_SHIFT = 3;
+
+    /**
+     * releaseExcessCapacity rebuilds the array when the map's recent demand is at most 1/2^3 = 1/8 of its capacity.
+     */
+    private static final int EXCESS_CAPACITY_SHIFT = 3;
+
+    // The entry capacity requested at construction, below which no remembered capacity decays and no array shrinks.
+    private final int minimumCapacity;
+    // The entry capacity for the next backing array allocation. Starts at the construction-time request, and is set by
+    // resetToNullRetainingCapacityImpl() from the capacity the map had reached and how much of it was in use.
     private int desiredInitialCapacity;
+    // The entry capacity the current array was asked for, before rounding to a prime number of buckets. Asking for it
+    // again builds an array of the same size. Meaningless while the map holds the empty sentinel.
+    private int requestedCapacity;
+    // A decaying high-water mark of the entry capacity the map's contents needed at each releaseExcessCapacity(), or 0
+    // before the first.
+    private int recentDemand;
     private final double loadFactor;
     private final long noEntryValue;
     // There are three kinds of slots: empty, holding a value, and deleted (formerly holding a value).
@@ -124,6 +143,7 @@ final class HashMapLockFreeKnVn implements NullableLongLongMapTestAccessors {
     HashMapLockFreeKnVn(Shape initialShape, int desiredInitialCapacity, double loadFactor, long noEntryValue,
             ReadMode readMode) {
         this.nextShape = initialShape;
+        this.minimumCapacity = desiredInitialCapacity;
         this.desiredInitialCapacity = desiredInitialCapacity;
         this.loadFactor = loadFactor;
         this.noEntryValue = noEntryValue;
@@ -253,6 +273,7 @@ final class HashMapLockFreeKnVn implements NullableLongLongMapTestAccessors {
      * {@link #nextShape}.
      */
     private long[] allocateKeysAndValuesArray(final int entryCapacity) {
+        requestedCapacity = entryCapacity;
         final int entriesPerBucket = widthForArray(nextShape.bucketWidth(), entryCapacity);
         final int desiredNumBuckets = desiredBucketCount(entryCapacity, entriesPerBucket);
         final int dataLongs = setRehashThresholdAndCalcLongCapacity(desiredNumBuckets, entriesPerBucket);
@@ -271,16 +292,25 @@ final class HashMapLockFreeKnVn implements NullableLongLongMapTestAccessors {
      * change, so widening changes the bucket count, not the room.
      */
     void rehash(long[] oldKeysAndValues, boolean wantResize) {
+        final int oldEntryCapacity = capacityImpl(oldKeysAndValues);
+        rebuild(oldKeysAndValues, wantResize ? grownEntryCapacity(oldEntryCapacity) : oldEntryCapacity);
+    }
+
+    /**
+     * Copies the entries of {@code oldKeysAndValues} into a new array sized for {@code desiredEntryCapacity}, dropping
+     * the deleted slots, and publishes it. See {@link #rehash} for the shape of the new array.
+     */
+    private void rebuild(final long[] oldKeysAndValues, final int desiredEntryCapacity) {
         final int oldEntriesPerBucket = shapeTagOf(oldKeysAndValues);
         final int oldDataLongs = oldKeysAndValues.length - HEADER_LONGS;
         final int oldEntryCapacity = oldDataLongs / 2;
-        final int desiredEntryCapacity = wantResize ? grownEntryCapacity(oldEntryCapacity) : oldEntryCapacity;
         final int entriesPerBucket = widthForArray(oldEntriesPerBucket, desiredEntryCapacity);
 
         final int newDataLongs;
-        if (wantResize || entriesPerBucket != oldEntriesPerBucket) {
+        if (desiredEntryCapacity != oldEntryCapacity || entriesPerBucket != oldEntriesPerBucket) {
             final int desiredNumBuckets = desiredBucketCount(desiredEntryCapacity, entriesPerBucket);
             newDataLongs = setRehashThresholdAndCalcLongCapacity(desiredNumBuckets, entriesPerBucket);
+            requestedCapacity = desiredEntryCapacity;
         } else {
             newDataLongs = oldDataLongs;
         }
@@ -389,6 +419,7 @@ final class HashMapLockFreeKnVn implements NullableLongLongMapTestAccessors {
         size = 0;
         nonEmptySlots = 0;
         rehashThreshold = 0;
+        recentDemand = 0;
     }
 
     final void resetToNullRetainingCapacityImpl(long[] keysAndValues) {
@@ -396,10 +427,28 @@ final class HashMapLockFreeKnVn implements NullableLongLongMapTestAccessors {
             // Remember the capacity, in entries, so that the next allocation lands back at this size directly rather
             // than regrowing from the construction-time capacity through successive rehashes. We remember the size
             // rather than holding the array itself so that the storage is reclaimable while the map sits empty.
-            desiredInitialCapacity = Math.max(desiredInitialCapacity, (keysAndValues.length - HEADER_LONGS) / 2);
+            //
+            // A capacity far beyond what this generation used decays, so that one large generation does not size every
+            // later one. It never decays below twice what this generation needed: a map that fills to its load factor
+            // by doubling has up to that much room anyway, and the headroom keeps generations of slightly varying size
+            // from rehashing.
+            //
+            // What decays is the capacity requested, not the one built: the primes the bucket counts round up to are in
+            // places further apart than one step of the decay, which would then round back up to where it started.
+            final int capacityWithHeadroom =
+                    (int) Math.min(requestedCapacity, 2L * capacityForExpectedEntries(nonEmptySlots, loadFactor));
+            desiredInitialCapacity =
+                    Math.max(minimumCapacity, Math.max(capacityWithHeadroom, decay(requestedCapacity)));
         }
         rememberShapeOf(keysAndValues);
         resetToNullImpl();
+    }
+
+    /**
+     * One step of the decay of a remembered entry capacity.
+     */
+    private static int decay(final int entryCapacity) {
+        return entryCapacity - (entryCapacity >>> CAPACITY_DECAY_SHIFT);
     }
 
     /**
@@ -928,6 +977,26 @@ final class HashMapLockFreeKnVn implements NullableLongLongMapTestAccessors {
     public void resetToNullRetainingCapacity() {
         resetToNullRetainingCapacityImpl(keysAndValues);
         keysAndValues = EMPTY_KEYS_AND_VALUES;
+    }
+
+    @Override
+    public void releaseExcessCapacity() {
+        final long[] localKvs = keysAndValues;
+        if (isEmptyArray(localKvs)) {
+            return;
+        }
+        final int capacity = capacityImpl(localKvs);
+        // A map first asked now may have been large until a moment ago: presume that it was.
+        final int priorDemand = recentDemand == 0 ? capacity : recentDemand;
+        recentDemand = Math.max(capacityForExpectedEntries(size, loadFactor), decay(priorDemand));
+        if (recentDemand > capacity >>> EXCESS_CAPACITY_SHIFT) {
+            return;
+        }
+        final int desiredEntryCapacity = Math.max(minimumCapacity, 2 * recentDemand);
+        // The initial capacity can hold the new array close to the size of the old one; copying would gain little.
+        if (desiredEntryCapacity <= capacity / 2) {
+            rebuild(localKvs, desiredEntryCapacity);
+        }
     }
 
     /**

@@ -1141,6 +1141,11 @@ public class TestLongLongMap {
         }
 
         @Override
+        public void releaseExcessCapacity() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public int capacity() {
             throw new UnsupportedOperationException();
         }

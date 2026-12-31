@@ -105,13 +105,18 @@ import org.jetbrains.annotations.NotNull;
  * populate the new array off to the side and do a volatile write to store its reference. The Reader's next read of it
  * is a volatile read, and it will pick it up then.
  *
+ * commitUpdates() then lets 'baseline' give back capacity it has stopped using, which replaces its array in the same
+ * way: the new array is populated off to the side and published by a volatile write, before 'updates' is released.
+ *
  * When commitUpdates() is done, it writes a null to the 'updates.keysAndValues'. At this point all writes to the
  * 'baseline' hashtable are finished as of the time of the write of the null. Next time the Reader reads this reference
  * and finds it null, this will be an acquire and all the values in 'baseline' will be visible.
  *
  * The 'updates' map remembers the capacity it reached, so the array allocated for the next generation is sized for the
  * previous one rather than regrowing from the initial capacity through successive rehashes. Only the size is
- * remembered, not the array, so the storage of a large update cycle is reclaimable while the map sits empty.
+ * remembered, not the array, so the storage of a large update cycle is reclaimable while the map sits empty. The
+ * remembered capacity decays over cycles that use little of it, so one large cycle does not size the arrays of all the
+ * small cycles that follow.
  *
  * That takes care of the transition from Update to Idle. Regarding the transition from Idle to Update, the caller does
  * not have any special responsibility, but the first call to put() inside an Update generation causes a new
@@ -173,6 +178,9 @@ public class WritableRowRedirectionLockFree implements WritableRowRedirection {
                 }
             });
         }
+        // A large cycle, or a table that has since shrunk, leaves the baseline with an array far larger than its
+        // contents.
+        baseline.releaseExcessCapacity();
         // Publish null (a volatile write, see the class comment), retaining the capacity for the next allocation. We
         // do not clear the old array in place, because a Reader@Idle may still be probing it.
         updates.resetToNullRetainingCapacity();

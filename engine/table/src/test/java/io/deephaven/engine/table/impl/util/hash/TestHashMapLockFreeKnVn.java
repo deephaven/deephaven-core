@@ -172,6 +172,191 @@ public class TestHashMapLockFreeKnVn {
     }
 
     /**
+     * After one large generation, small generations separated by capacity-retaining resets give the capacity back
+     * gradually, and end near what they use.
+     */
+    @Test
+    public void retainedCapacityDecaysAfterASpike() {
+        for (final Shape shape : Shape.values()) {
+            for (final double loadFactor : LOAD_FACTORS) {
+                final String name = shape + " " + loadFactor;
+                final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10, loadFactor, -1);
+                fill(map, 100_000);
+                final int spikeCapacity = map.capacity();
+                map.resetToNullRetainingCapacity();
+
+                int previousCapacity = spikeCapacity;
+                for (int generation = 0; generation < 100; ++generation) {
+                    fill(map, 5);
+                    final int capacity = map.capacity();
+                    assertTrue(name, capacity <= previousCapacity);
+                    if (generation < 4) {
+                        // Gradual: a few small generations keep most of the capacity.
+                        assertTrue(name, capacity > spikeCapacity / 2);
+                    }
+                    previousCapacity = capacity;
+                    map.resetToNullRetainingCapacity();
+                }
+                assertTrue(name + ": " + previousCapacity, previousCapacity < 64);
+            }
+        }
+    }
+
+    /**
+     * Generations whose sizes vary by less than a factor of two never rehash once the largest has been seen, however
+     * long the small ones run.
+     */
+    @Test
+    public void retainedCapacityLeavesHeadroom() {
+        for (final Shape shape : Shape.values()) {
+            for (final double loadFactor : LOAD_FACTORS) {
+                final String name = shape + " " + loadFactor;
+                final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10, loadFactor, -1);
+                fill(map, 100_000);
+                map.resetToNullRetainingCapacity();
+                for (int generation = 0; generation < 100; ++generation) {
+                    fill(map, 1000);
+                    map.resetToNullRetainingCapacity();
+                }
+                final NullableLongLongMap.ScalarAccess cursor = new NullableLongLongMap.ScalarAccess(map);
+                cursor.put(1, 1);
+                final int settledCapacity = map.capacity();
+                for (int key = 2; key <= 1900; ++key) {
+                    cursor.put(key, key);
+                }
+                assertEquals(name, settledCapacity, map.capacity());
+            }
+        }
+    }
+
+    /**
+     * A retained capacity never decays below the capacity requested at construction.
+     */
+    @Test
+    public void retainedCapacityKeepsTheInitialCapacity() {
+        for (final Shape shape : Shape.values()) {
+            final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10_000, 0.5, -1);
+            fill(map, 1);
+            final int initialCapacity = map.capacity();
+            for (int generation = 0; generation < 50; ++generation) {
+                map.resetToNullRetainingCapacity();
+                fill(map, 1);
+                assertEquals(shape.name(), initialCapacity, map.capacity());
+            }
+        }
+    }
+
+    /**
+     * A map that was large and now holds few entries gives its capacity back in a few large steps, once it has been
+     * small for a while, and keeps its contents.
+     */
+    @Test
+    public void excessCapacityIsReleased() {
+        for (final Shape shape : Shape.values()) {
+            for (final double loadFactor : LOAD_FACTORS) {
+                final String name = shape + " " + loadFactor;
+                final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10, loadFactor, -1);
+                final NullableLongLongMapTestAccessors accessors = (NullableLongLongMapTestAccessors) map;
+                fill(map, 100_000);
+                map.releaseExcessCapacity();
+                final int largeCapacity = map.capacity();
+                removeRange(map, 6, 100_000);
+
+                int copies = 0;
+                for (int call = 0; call < 100; ++call) {
+                    final long[] before = accessors.keysAndValuesSnapshot();
+                    map.releaseExcessCapacity();
+                    final long[] after = accessors.keysAndValuesSnapshot();
+                    if (after != before) {
+                        ++copies;
+                        assertTrue(name, after.length < before.length / 2);
+                    }
+                    if (call < 8) {
+                        assertEquals(name, largeCapacity, map.capacity());
+                    }
+                    checkFilled(name, map, 5, 200);
+                }
+                assertTrue(name + ": " + map.capacity(), map.capacity() < 256);
+                assertTrue(name + ": " + copies, copies > 0 && copies < 10);
+
+                // The shrunken map grows again like any other.
+                fill(map, 10_000);
+                checkFilled(name, map, 10_000, 10_100);
+            }
+        }
+    }
+
+    /**
+     * A map that is large often enough keeps its array, however small it is in between.
+     */
+    @Test
+    public void swingingSizeKeepsItsCapacity() {
+        for (final Shape shape : Shape.values()) {
+            final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10, 0.5, -1);
+            final NullableLongLongMapTestAccessors accessors = (NullableLongLongMapTestAccessors) map;
+            fill(map, 10_000);
+            map.releaseExcessCapacity();
+            final long[] array = accessors.keysAndValuesSnapshot();
+            for (int swing = 0; swing < 20; ++swing) {
+                removeRange(map, 6, 10_000);
+                for (int call = 0; call < 5; ++call) {
+                    map.releaseExcessCapacity();
+                }
+                fill(map, 10_000);
+                map.releaseExcessCapacity();
+                assertSame(shape.name(), array, accessors.keysAndValuesSnapshot());
+            }
+        }
+    }
+
+    /**
+     * Releasing excess capacity never shrinks a map below the capacity requested at construction, and does nothing to a
+     * map with no array.
+     */
+    @Test
+    public void releasingExcessCapacityKeepsTheInitialCapacity() {
+        for (final Shape shape : Shape.values()) {
+            final NullableLongLongMap map = NullableLongLongMaps.of(shape, 10_000, 0.5, -1);
+            map.releaseExcessCapacity();
+            assertEquals(shape.name(), 0, map.capacity());
+            fill(map, 1);
+            final int initialCapacity = map.capacity();
+            fill(map, 100_000);
+            removeRange(map, 2, 100_000);
+            for (int call = 0; call < 100; ++call) {
+                map.releaseExcessCapacity();
+            }
+            // Once within a factor of two of the initial capacity, there is too little to gain from another copy.
+            assertTrue(shape.name(), map.capacity() >= initialCapacity);
+            assertTrue(shape.name(), map.capacity() / 2 <= initialCapacity);
+            checkFilled(shape.name(), map, 1, 100);
+        }
+    }
+
+    private static void removeRange(final NullableLongLongMap map, final int firstKey, final int lastKey) {
+        final NullableLongLongMap.ScalarAccess cursor = new NullableLongLongMap.ScalarAccess(map);
+        for (int key = firstKey; key <= lastKey; ++key) {
+            cursor.remove(key);
+        }
+    }
+
+    private static void checkFilled(final String name, final NullableLongLongMap map, final int numKeys,
+            final int lastKeyToCheck) {
+        assertEquals(name, numKeys, map.size());
+        final NullableLongLongMap.ScalarAccess cursor = new NullableLongLongMap.ScalarAccess(map);
+        for (int key = 1; key <= lastKeyToCheck; ++key) {
+            assertEquals(name, key <= numKeys ? key : -1, cursor.get(key));
+        }
+    }
+
+    private static void fill(final NullableLongLongMap map, final int numKeys) {
+        final NullableLongLongMap.ScalarAccess cursor = new NullableLongLongMap.ScalarAccess(map);
+        for (int key = 1; key <= numKeys; ++key) {
+            cursor.put(key, key);
+        }
+    }
+
+    /**
      * Every array carries its own shape: the header's tag is the bucket width, or SHAPE_TAG_EMPTY for the sentinel,
      * through allocation, growth, and reset — and the reciprocal keeps its place at the very end.
      */

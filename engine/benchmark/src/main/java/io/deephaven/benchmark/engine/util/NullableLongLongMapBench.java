@@ -634,6 +634,11 @@ public class NullableLongLongMapBench {
         }
 
         @Override
+        public void releaseExcessCapacity() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void forEach(final it.unimi.dsi.fastutil.longs.LongLongBiConsumer consumer) {
             throw new UnsupportedOperationException();
         }
