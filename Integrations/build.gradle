@@ -108,6 +108,18 @@ def runInDocker = { String name, String sourcePath, List<String> command, Closur
             environmentVariable 'DEEPHAVEN_MAXMEM', '2G'
             environmentVariable 'DEEPHAVEN_PROPFILE', 'dh-defaults.prop'
             environmentVariable 'DEEPHAVEN_VERSION', project.version
+            // TODO BEFORE MERGE (DH-24517): remove with ParserOutputManifest. Records parser output into /out, which
+            // is copied to build/test-results.
+            if (providers.environmentVariable('DH_PARSER_MANIFEST_DIR').isPresent()) {
+                environmentVariable 'DH_PARSER_MANIFEST_DIR', '/out/parser-manifest'
+            }
+            if (providers.environmentVariable('DH_PROBE_MANIFEST_TEXT').isPresent()) {
+                environmentVariable 'DH_PROBE_MANIFEST_TEXT', '1'
+            }
+            // TODO BEFORE MERGE (DH-24517): remove with ParserJavacBindings.
+            if (providers.environmentVariable('DH_PARSER_JAVAC_DIR').isPresent()) {
+                environmentVariable 'DH_PARSER_JAVAC_DIR', '/out/parser-javac'
+            }
 
             workingDir '/python'
 

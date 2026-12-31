@@ -184,7 +184,7 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
 
         try {
             final QueryLanguageParser.Result result = FormulaAnalyzer.parseFormula(
-                    formulaString, columnDefinitionMap, Collections.emptyMap(),
+                    formulaString, columnDefinitionMap,
                     compilationRequestProcessor.getFormulaImports());
             analyzedFormula = FormulaAnalyzer.analyze(formulaString, columnDefinitionMap, result);
             hasConstantValue = result.isConstantValueExpression();
@@ -254,7 +254,8 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
                         "private final String __columnName;",
                         CodeGenerator.repeated("instanceVar", "private final [[TYPE]] [[NAME]];"),
                         "private final Map<Object, Object> [[LAZY_RESULT_CACHE_NAME]];",
-                        analyzedFormula.timeInstanceVariables, "",
+                        // PARITY(DH-24517): where time-literal fields were, so other formulas' text is unchanged
+                        "", "",
                         generateConstructor(), "",
                         generateAppropriateGetMethod(ta, false), "",
                         generateAppropriateGetMethod(ta, true), "",
@@ -726,7 +727,6 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
                 originalFormulaString,
                 af.cookedFormulaString,
                 sd.returnType,
-                af.timeInstanceVariables,
                 columnDict,
                 arrayDict,
                 paramDict,

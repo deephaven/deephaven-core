@@ -14,14 +14,13 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils;
-import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
+import io.deephaven.engine.table.impl.lang.pass.PreparseScanner;
 import io.deephaven.engine.table.impl.select.*;
 import io.deephaven.engine.util.ColorUtilImpl;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.validation.ColumnExpressionValidator;
 import io.deephaven.libs.GroovyStaticImports;
 import io.deephaven.time.DateTimeUtils;
-import io.deephaven.time.TimeLiteralReplacedExpression;
 import io.deephaven.time.calendar.Calendars;
 import io.deephaven.time.calendar.StaticCalendarMethods;
 
@@ -146,26 +145,21 @@ public class MethodNameColumnExpressionValidator extends VoidVisitorAdapter<Obje
         final int indexOfEquals = originalExpression.indexOf('=');
         Assert.assertion(indexOfEquals != -1, "Expected formula expression");
         final String formulaString = originalExpression.substring(indexOfEquals + 1);
-        final TimeLiteralReplacedExpression timeConversionResult;
+        final String expression;
         try {
-            timeConversionResult = TimeLiteralReplacedExpression.convertExpression(formulaString);
-        } catch (final Exception e) {
+            expression = PreparseScanner.preparse(formulaString).getConvertedFormula();
+        } catch (final RuntimeException e) {
             // in theory not possible, since we already parsed it once
             throw new IllegalStateException("Error occurred while re-compiling formula for validation", e);
         }
-        // we pass the formula itself, since this has undergone the time conversion
-        validateInvocations(timeConversionResult.getConvertedFormula());
+        validateInvocations(expression);
     }
 
     private final JavaParser staticJavaParser = new JavaParser();
 
-    private void validateInvocations(String expression) {
-        // copied, modified from QueryLanguageParser.java
-        // before parsing, finish Deephaven-specific language features:
-        expression = QueryLanguageParser.convertBackticks(expression);
-        expression = QueryLanguageParser.convertSingleEquals(expression);
-
-        // then, parse into an AST
+    // expression has been preparsed: time literals, backticks and single equals converted
+    private void validateInvocations(final String expression) {
+        // parse into an AST
         final ParseResult<Expression> result;
         try {
             synchronized (staticJavaParser) {

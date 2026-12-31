@@ -3,28 +3,36 @@
 //
 package io.deephaven.engine.table.impl.lang;
 
+import io.deephaven.util.annotations.InternalUseOnly;
+
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
- * A set of methods that were used by a formula column.
+ * The methods and constructors a formula uses, each once, in the order the formula names them. Besides the calls and
+ * constructors written in the formula, the methods include those the language calls on its behalf that can run user
+ * code: the dispatch of a call through a query-scope function ({@code PyCallableWrapper.call}, {@code Closure.call}), a
+ * Python attribute read's {@code getAttribute}, and the {@code get} that indexing anything but an array calls.
+ * {@link #hasImplicitCalls()} is set for a call that goes through one of those dispatches without naming {@code call}:
+ * a query-scope function called as {@code f(x)}, or a method of a Python object called as {@code obj.m(x)}. The
+ * functions of operators and casts, and argument conversions, are not listed.
  *
  * <p>
  * <b>Note: this class is not part of the public Deephaven API, and may change without notice.</b>
  * </p>
  */
 public class FormulaMethodInvocations {
-    private final List<Method> usedMethods = new ArrayList<>();
-    private final List<Constructor<?>> usedConstructors = new ArrayList<>();
+    private final Set<Method> usedMethods = new LinkedHashSet<>();
+    private final Set<Constructor<?>> usedConstructors = new LinkedHashSet<>();
     private boolean usedImplicitCalls = false;
 
-    public List<Method> getUsedMethods() {
+    public Set<Method> getUsedMethods() {
         return usedMethods;
     }
 
-    public List<Constructor<?>> getUsedConstructors() {
+    public Set<Constructor<?>> getUsedConstructors() {
         return usedConstructors;
     }
 
@@ -32,15 +40,18 @@ public class FormulaMethodInvocations {
         return usedImplicitCalls;
     }
 
-    void add(final Method method) {
+    @InternalUseOnly
+    public void add(final Method method) {
         usedMethods.add(method);
     }
 
-    void add(final Constructor<?> constructor) {
+    @InternalUseOnly
+    public void add(final Constructor<?> constructor) {
         usedConstructors.add(constructor);
     }
 
-    void setUsedImplicitCall() {
+    @InternalUseOnly
+    public void setUsedImplicitCall() {
         this.usedImplicitCalls = true;
     }
 }

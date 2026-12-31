@@ -46,6 +46,8 @@ public class GenerateQueryLanguageFunctions {
         buf.append("import static java.lang.Math.*;\n\n");
 
         buf.append("@SuppressWarnings({\"unused\", \"WeakerAccess\", \"SimplifiableIfStatement\"})\n");
+        // TODO: DH-24517: the functions operators and casts become are not validated, so function_library on this
+        // class only permits the ones a formula calls by name, such as plus(a, b)
         buf.append("@UserInvocationPermitted(value = \"function_library\")\n");
         buf.append("public final class QueryLanguageFunctionUtils {\n\n");
 

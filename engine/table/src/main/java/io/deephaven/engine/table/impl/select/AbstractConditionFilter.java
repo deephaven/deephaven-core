@@ -25,7 +25,6 @@ import io.deephaven.engine.table.impl.select.python.DeephavenCompatibleFunction;
 import io.deephaven.engine.util.PyCallableWrapperJpyImpl;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
-import io.deephaven.time.TimeLiteralReplacedExpression;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jpy.PyObject;
@@ -160,7 +159,7 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
                 final Class<?> resultType = result.getType();
                 checkReturnType(result, resultType);
 
-                generateFilterCode(tableDefinition, result.getTimeConversionResult(), result, compilationProcessor);
+                generateFilterCode(tableDefinition, result, compilationProcessor);
                 initialized = true;
             }
         } catch (Exception e) {
@@ -189,8 +188,8 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
             @NotNull final TableDefinition tableDefinition,
             @NotNull final FormulaAnalyzer.Imports imports) throws Exception {
         if (formulaColumns == null) {
-            return FormulaAnalyzer.parseFormula(
-                    formula, tableDefinition.getColumnNameMap(), outerToInnerNames, imports);
+            // never renamed, so outerToInnerNames is empty and the formula reads each column by its own name
+            return FormulaAnalyzer.parseFormula(formula, tableDefinition.getColumnNameMap(), imports);
         }
         // offer the parser a column for each formula input in formulaColumns, as the formula writes the input, and no
         // other column, so the other columns of the table being filtered cannot shadow a query-scope variable; offer
@@ -203,7 +202,7 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
                 availableColumns.put(formulaColumn, column.withName(formulaColumn));
             }
         }
-        return FormulaAnalyzer.parseFormula(formula, availableColumns, Collections.emptyMap(),
+        return FormulaAnalyzer.parseFormula(formula, availableColumns,
                 imports.withQueryScopeVariables(formulaVariables));
     }
 
@@ -289,7 +288,6 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
 
     protected abstract void generateFilterCode(
             @NotNull TableDefinition tableDefinition,
-            @NotNull TimeLiteralReplacedExpression timeConversionResult,
             @NotNull QueryLanguageParser.Result result,
             @NotNull QueryCompilerRequestProcessor compilationProcessor)
             throws MalformedURLException, ClassNotFoundException;

@@ -36,14 +36,12 @@ public class JavaKernelBuilder {
             @NotNull final String originalFormulaString,
             @NotNull final String cookedFormulaString,
             @NotNull final Class<?> returnedType,
-            @NotNull final String timeInstanceVariables,
             @NotNull final Map<String, RichType> columns,
             @NotNull final Map<String, Class<?>> arrays,
             @NotNull final Map<String, Class<?>> params,
             @NotNull final QueryCompilerRequestProcessor compilationRequestProcessor) {
         final JavaKernelBuilder jkf = new JavaKernelBuilder(
-                originalFormulaString, cookedFormulaString, returnedType, timeInstanceVariables, columns, arrays,
-                params);
+                originalFormulaString, cookedFormulaString, returnedType, columns, arrays, params);
         final String classBody = jkf.generateKernelClassBody();
 
         return compilationRequestProcessor.submit(QueryCompilerRequest.builder()
@@ -66,7 +64,6 @@ public class JavaKernelBuilder {
     private final String originalFormulaString;
     private final String cookedFormulaString;
     private final Class<?> returnedType;
-    private final String timeInstanceVariables;
 
     /**
      * name -> type
@@ -85,14 +82,12 @@ public class JavaKernelBuilder {
             @NotNull final String originalFormulaString,
             @NotNull final String cookedFormulaString,
             @NotNull final Class<?> returnedType,
-            @NotNull final String timeInstanceVariables,
             @NotNull final Map<String, RichType> columns,
             @NotNull final Map<String, Class<?>> arrays,
             @NotNull final Map<String, Class<?>> params) {
         this.originalFormulaString = originalFormulaString;
         this.cookedFormulaString = cookedFormulaString;
         this.returnedType = returnedType;
-        this.timeInstanceVariables = timeInstanceVariables;
         this.columns = columns;
         this.arrays = arrays;
         this.params = params;
@@ -110,7 +105,8 @@ public class JavaKernelBuilder {
                 CodeGenerator.block(
                         generateFactoryLambda(), "",
                         CodeGenerator.repeated("instanceVar", "private final [[TYPE]] [[NAME]];"),
-                        timeInstanceVariables,
+                        // PARITY(DH-24517): where time-literal fields were, so other kernels' text is unchanged
+                        "",
                         generateKernelConstructor(), "",
                         generateMakeFillContext(), "",
                         generateApplyFormulaChunk(ta), "",

@@ -44,7 +44,9 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -532,6 +534,31 @@ public class TestColumnExpressionValidator {
 
         validator.validateColumnExpressions(SelectColumnFactory.getExpressions(expressions), expressions,
                 input.getDefinition());
+    }
+
+    // Indexing an object calls its get, which the default configuration checks like a written call: a vector's is
+    // permitted, a map's is not.
+    @Test
+    public void testIndexingChecksGet() {
+        ExecutionContext.getContext().getQueryScope().putParam("m", new HashMap<>(Map.of("a", "x")));
+        final Table input = TableTools.emptyTable(10).update("I=(int)ii").groupBy();
+        final ColumnExpressionValidator validator = ExpressionValidatorModule
+                .getParsingColumnExpressionValidatorFromConfiguration(Configuration.getInstance());
+        final List<String> wrong = new ArrayList<>();
+        try {
+            allowedSelectMethod("I0 = I[0]", validator, input);
+        } catch (RuntimeException e) {
+            wrong.add("I0 = I[0] rejected: " + e.getMessage());
+        }
+        try {
+            allowedSelectMethod("X = m[`a`]", validator, input);
+            wrong.add("X = m[`a`] accepted");
+        } catch (IllegalStateException expected) {
+            if (!expected.getMessage().contains("get")) {
+                wrong.add("X = m[`a`] rejected for another reason: " + expected.getMessage());
+            }
+        }
+        Assert.assertEquals(List.of(), wrong);
     }
 
     @Test

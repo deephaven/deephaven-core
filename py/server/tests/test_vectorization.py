@@ -16,6 +16,7 @@ from deephaven.column import int_col, long_col
 from deephaven.execution_context import make_user_exec_ctx
 from deephaven.filters import Filter, and_
 from deephaven.table import Table
+from deephaven.time import to_j_duration
 from tests.test_udf_scalar_args import (
     _J_TYPE_J_ARRAY_TYPE_MAP,
     _J_TYPE_NP_DTYPE_MAP,
@@ -120,6 +121,24 @@ class VectorizationTestCase(BaseTestCase):
         t = t.update("Y = py_const_str(X)")
         expected_count += 1
         self.assertEqual(_udf.vectorized_count, expected_count)
+
+    def test_vectorized_time_literal_arg(self):
+        def py_dur(x: int, d) -> str:
+            return f"{x}:{d}"
+
+        def py_ok(x: int, d) -> bool:
+            return x > 1 and d is not None
+
+        dur = to_j_duration("PT1S")
+        source = empty_table(3).update("X = i")
+        literal = source.update("Y = py_dur(X, 'PT1s')")
+        self.assertEqual(_udf.vectorized_count, 1)
+        self.assert_table_equals(source.update("Y = py_dur(X, dur)"), literal)
+        self.assertEqual(_udf.vectorized_count, 2)
+        self.assert_table_equals(source.update("Y = X + `:PT1S`"), literal)
+
+        self.assertEqual(source.where("py_ok(X, 'PT1s')").size, 1)
+        self.assertEqual(_udf.vectorized_count, 3)
 
     def test_multiple_formulas(self):
         def pyfunc(p1, p2, p3) -> int:

@@ -4092,9 +4092,8 @@ public abstract class QueryTableWhereTest {
         assertTrue(updateFailure.getMessage(), updateFailure.getMessage().contains("is not safe to refresh"));
 
         final List<String> accepted = new ArrayList<>();
-        // X_[ii] would be a constant offset (0) and safe; abs() hides the offset from the shifted-column rewrite
-        for (final String filter : List.of("ii % 2 == 0", "i % 2 == 0", "k % 2 == 0", "X_[X] == X",
-                "abs(X_[i-1]) == X + 1")) {
+        // X_[ii] would be a constant offset (0) and safe, as is one inside a call (abs(X_[i-1]))
+        for (final String filter : List.of("ii % 2 == 0", "i % 2 == 0", "k % 2 == 0", "X_[X] == X")) {
             try {
                 source.where(filter);
                 accepted.add(filter);

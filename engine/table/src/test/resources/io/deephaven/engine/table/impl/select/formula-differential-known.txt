@@ -1,0 +1,6 @@
+# Disagreements FormulaDifferentialTest reports but does not fail on, awaiting a decision: "kind | expression".
+# For expressions no classifier in the test recognizes. Remove a line once the expression agrees.
+
+# Kernel formulas reading column arrays of two element types throw ClassCastException; javac formulas work. Wrong,
+# permitted for now with no kernel work (Colin, 2026-12-11). Generated cases are classified in the test.
+kernel-mixed-column-arrays | I_[0] + D_[0]

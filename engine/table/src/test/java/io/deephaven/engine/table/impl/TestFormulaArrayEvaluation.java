@@ -10,6 +10,9 @@ import com.github.javaparser.ast.expr.ConditionalExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.google.common.collect.Sets;
 import io.deephaven.base.Pair;
+import io.deephaven.engine.table.impl.lang.pass.PreparseScanner;
+import io.deephaven.engine.table.impl.lang.pass.ShiftedColumnRewriter;
+import io.deephaven.time.TimeLiteralReplacedExpression;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.rowset.RowSet;
@@ -32,14 +35,15 @@ import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.test.types.OutOfBandTest;
-import io.deephaven.time.TimeLiteralReplacedExpression;
 import org.apache.commons.lang3.tuple.ImmutableTriple;
 import org.apache.commons.lang3.tuple.Triple;
 import org.junit.Assert;
+import org.junit.Ignore;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
@@ -47,6 +51,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static io.deephaven.engine.table.impl.MemoizedOperationKey.SelectUpdateViewOrUpdateView.*;
@@ -57,6 +62,9 @@ import static io.deephaven.engine.util.TableTools.*;
 
 @Category(OutOfBandTest.class)
 public class TestFormulaArrayEvaluation {
+    // the rewriter alone, without a table: every bare name ending in _ is taken as a column array
+    private static final Predicate<String> ANY_COLUMN_ARRAY = name -> true;
+
     @Rule
     public EngineCleanup cleanup = new EngineCleanup();
 
@@ -799,11 +807,10 @@ public class TestFormulaArrayEvaluation {
         try {
             for (String expression : singleResultColumn) {
                 final Expression expr = JavaExpressionParser.parseExpression(expression);
-                final Pair<String, Set<ShiftedColumnDefinition>> shifted =
-                        ShiftedColumnsFactory.getShiftedColumnDefinitions(expr);
+                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY);
                 Assert.assertNotNull(shifted);
 
-                final Set<ShiftedColumnDefinition> definitions = shifted.getSecond();
+                final Set<ShiftedColumnDefinition> definitions = shifted;
                 Assert.assertEquals(1, definitions.size());
                 final ShiftedColumnDefinition definition = definitions.iterator().next();
                 Assert.assertNotNull(definition);
@@ -823,13 +830,12 @@ public class TestFormulaArrayEvaluation {
             final Set<String> sourceSet = Arrays.stream(sourceCol).collect(Collectors.toSet());
             for (String expression : expressions) {
                 final Expression expr = JavaExpressionParser.parseExpression(expression);
-                final Pair<String, Set<ShiftedColumnDefinition>> shifted =
-                        ShiftedColumnsFactory.getShiftedColumnDefinitions(expr);
+                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY);
                 Assert.assertNotNull(shifted);
-                Assert.assertEquals(sourceCol.length, shifted.getSecond().size());
+                Assert.assertEquals(sourceCol.length, shifted.size());
                 Assert.assertTrue(
-                        shifted.getSecond().stream().allMatch(col -> sourceSet.contains(col.getColumnName())));
-                Assert.assertTrue(shifted.getSecond().stream().allMatch(col -> col.getShiftAmount() == shift));
+                        shifted.stream().allMatch(col -> sourceSet.contains(col.getColumnName())));
+                Assert.assertTrue(shifted.stream().allMatch(col -> col.getShiftAmount() == shift));
             }
         } catch (Exception exception) {
             exception.printStackTrace();
@@ -843,13 +849,12 @@ public class TestFormulaArrayEvaluation {
             final Set<Long> shiftSet = Arrays.stream(shift).boxed().collect(Collectors.toSet());
             for (String expression : expressions) {
                 final Expression expr = JavaExpressionParser.parseExpression(expression);
-                final Pair<String, Set<ShiftedColumnDefinition>> shifted =
-                        ShiftedColumnsFactory.getShiftedColumnDefinitions(expr);
+                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY);
                 Assert.assertNotNull(shifted);
-                Assert.assertEquals(shift.length, shifted.getSecond().size());
+                Assert.assertEquals(shift.length, shifted.size());
                 Assert.assertTrue(
-                        shifted.getSecond().stream().allMatch(col -> shiftSet.contains(col.getShiftAmount())));
-                Assert.assertTrue(shifted.getSecond().stream().allMatch(col -> col.getColumnName().equals(sourceCol)));
+                        shifted.stream().allMatch(col -> shiftSet.contains(col.getShiftAmount())));
+                Assert.assertTrue(shifted.stream().allMatch(col -> col.getColumnName().equals(sourceCol)));
             }
         } catch (Exception exception) {
             exception.printStackTrace();
@@ -867,9 +872,8 @@ public class TestFormulaArrayEvaluation {
             }
             for (String expression : expressions) {
                 final Expression expr = JavaExpressionParser.parseExpression(expression);
-                final Pair<String, Set<ShiftedColumnDefinition>> shifted =
-                        ShiftedColumnsFactory.getShiftedColumnDefinitions(expr);
-                assertShiftedColumnDefinitionsMatch(shifted.getSecond(), expectedDefinitions);
+                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY);
+                assertShiftedColumnDefinitionsMatch(shifted, expectedDefinitions);
             }
         } catch (Exception exception) {
             exception.printStackTrace();
@@ -907,13 +911,13 @@ public class TestFormulaArrayEvaluation {
         }
         ArrayInitializerExpr arrayInitializerExpr = new ArrayInitializerExpr(expressionList);
 
-        final Pair<String, Set<ShiftedColumnDefinition>> shifted =
-                ShiftedColumnsFactory.getShiftedColumnDefinitions(arrayInitializerExpr);
-        Assert.assertEquals(shifted == null ? 0 : shifted.getSecond().size(), expectedDefinitions.length);
+        final Set<ShiftedColumnDefinition> shifted =
+                ShiftedColumnRewriter.shifts(arrayInitializerExpr, ANY_COLUMN_ARRAY);
+        Assert.assertEquals(shifted.size(), expectedDefinitions.length);
         if (expectedDefinitions.length > 0) {
-            assertShiftedColumnDefinitionsMatch(shifted.getSecond(), expectedDefinitions);
+            assertShiftedColumnDefinitionsMatch(shifted, expectedDefinitions);
         } else {
-            Assert.assertNull(shifted);
+            Assert.assertTrue(shifted.isEmpty());
         }
     }
 
@@ -964,15 +968,14 @@ public class TestFormulaArrayEvaluation {
         Expression then = JavaExpressionParser.parseExpression(conditionalTriple.getMiddle());
         Expression elseExpr = JavaExpressionParser.parseExpression(conditionalTriple.getRight());
         ConditionalExpr conditionalExpr = new ConditionalExpr(condition, then, elseExpr);
-        final Pair<String, Set<ShiftedColumnDefinition>> shifted =
-                ShiftedColumnsFactory.getShiftedColumnDefinitions(conditionalExpr);
+        final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(conditionalExpr, ANY_COLUMN_ARRAY);
         if (!expectedShifts.isEmpty()) {
             Assert.assertNotNull(shifted);
-            Assert.assertEquals("compare map sizes", expectedShifts.size(), shifted.getSecond().size());
+            Assert.assertEquals("compare map sizes", expectedShifts.size(), shifted.size());
             assertShiftedColumnDefinitionsMatch(
-                    shifted.getSecond(), expectedShifts.toArray(new ShiftedColumnDefinition[0]));
+                    shifted, expectedShifts.toArray(new ShiftedColumnDefinition[0]));
         } else {
-            Assert.assertNull(shifted);
+            Assert.assertTrue(shifted.isEmpty());
         }
     }
 
@@ -1049,9 +1052,7 @@ public class TestFormulaArrayEvaluation {
     private void constantArrayAccessTest(String[] expressions, boolean assertTrue) {
         for (String expression : expressions) {
             final Expression expr = JavaExpressionParser.parseExpression(expression);
-            final Pair<String, Set<ShiftedColumnDefinition>> shifted =
-                    ShiftedColumnsFactory.getShiftedColumnDefinitions(expr);
-            final boolean hasConstantArrayAccess = shifted != null && !shifted.getSecond().isEmpty();
+            final boolean hasConstantArrayAccess = !ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY).isEmpty();
 
             if (assertTrue) {
                 Assert.assertTrue("\"" + expression + "\" has Constant ArrayAccess Expression",
@@ -1071,44 +1072,71 @@ public class TestFormulaArrayEvaluation {
 
     // tests for Where Clause
 
+    // The shifted formula is the formula as written, after the single = conversion, with each shift replaced by its
+    // column's name.
     @Test
     public void dh12273_convertToShiftedFormula() {
 
         String[][] formulas = new String[][] {
                 {"Y=Y_[i-1] && A=A_[i-1]",
-                        "Y == " + shiftColName("Y", -1) + " && A == "
-                                + shiftColName("A", -1)},
+                        "Y==" + shiftColName("Y", -1) + " && A==" + shiftColName("A", -1)},
                 {"Y_[i-1]==A_[i-1]",
-                        shiftColName("Y", -1) + " == "
-                                + shiftColName("A", -1)},
-                {"Y_[1-i]==A_[i-1]", "Y_[1 - i] == " + shiftColName("A", -1)},
+                        shiftColName("Y", -1) + "==" + shiftColName("A", -1)},
+                {"Y_[1-i]==A_[i-1]", "Y_[1-i]==" + shiftColName("A", -1)},
                 {"Y=Y_[i-1] && A=A_[ii-1]",
-                        "Y == " + shiftColName("Y", -1) + " && A == "
-                                + shiftColName("A", -1)},
+                        "Y==" + shiftColName("Y", -1) + " && A==" + shiftColName("A", -1)},
                 {"(Y==Y_[i-1]) && (A==A_[ii-1])",
-                        "(Y == " + shiftColName("Y", -1) + ") && (A == "
-                                + shiftColName("A", -1) + ")"},
-                {"(Y==Y_[i-k]) && (A==A_[2-ii])", "(Y == Y_[i - k]) && (A == A_[2 - ii])"},
+                        "(Y==" + shiftColName("Y", -1) + ") && (A==" + shiftColName("A", -1) + ")"},
+                {"(Y==Y_[i-k]) && (A==A_[2-ii])", "(Y==Y_[i-k]) && (A==A_[2-ii])"},
                 {"(1 <= Y_[i - 1] && Y_[i - 1] > 10)",
                         "(1 <= " + shiftColName("Y", -1) + " && "
                                 + shiftColName("Y", -1) + " > 10)"}
         };
 
-
+        final List<String> mismatches = new ArrayList<>();
         for (String[] formulaPair : formulas) {
-            try {
-                final TimeLiteralReplacedExpression timeConversionResult =
-                        TimeLiteralReplacedExpression.convertExpression(formulaPair[0]);
-                final String convertedFilterFormula = timeConversionResult.getConvertedFormula();
-                final String shiftedFilterFormula = ShiftedColumnsFactory.convertToShiftedFormula(formulaPair[0]);
-
-                Assert.assertEquals("Verifying ShiftConverted Formulas", formulaPair[1], shiftedFilterFormula);
-                Assert.assertNotEquals("Verifying time conversion formula not equal to ShiftConvertedFormula ",
-                        convertedFilterFormula, shiftedFilterFormula);
-            } catch (Exception e) {
-                Assert.fail(e.getMessage());
+            final String shiftedFilterFormula = shiftedFormula(formulaPair[0]);
+            if (!formulaPair[1].equals(shiftedFilterFormula)) {
+                mismatches.add(formulaPair[0] + "\n    expected " + formulaPair[1] + "\n    actual   "
+                        + shiftedFilterFormula);
             }
         }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // A shift is found wherever it appears, inside calls, casts, unary operators and method-call scopes too, and only
+    // on a bare column name: a qualified name ending in _ is an ordinary array read.
+    @Test
+    public void shiftedFormulaFindsShiftsAnywhere() {
+        final String shifted = shiftColName("X", -1);
+        final String[][] formulas = new String[][] {
+                {"abs(X_[i-1])", "abs(" + shifted + ")"},
+                {"(long) X_[i-1]", "(long) " + shifted},
+                {"-X_[i-1]", "-" + shifted},
+                {"- -X_[i-1]", "- -" + shifted},
+                {"X_[i-1] + abs(X_[i-1])", shifted + " + abs(" + shifted + ")"},
+                {"S_[i-1].length()", shiftColName("S", -1) + ".length()"},
+                {"X_[i+1] * 2", shiftColName("X", 1) + " * 2"},
+                {"foo.bar_[i-1]", "foo.bar_[i-1]"},
+                {"X_[k-1]", "X_[k-1]"}
+        };
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] formulaPair : formulas) {
+            final String actual = shiftedFormula(formulaPair[0]);
+            if (!formulaPair[1].equals(actual)) {
+                mismatches.add(formulaPair[0] + "\n    expected " + formulaPair[1] + "\n    actual   " + actual);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // The formula as the shifted path compiles it a second time: preparsed, each shift replaced by its column's name.
+    private static String shiftedFormula(final String formula) {
+        final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(formula);
+        final String converted = preparsed.getConvertedFormula();
+        final Pair<String, Set<ShiftedColumnDefinition>> shifted = ShiftedColumnRewriter.rewrite(converted,
+                JavaExpressionParser.parseExpression(converted), preparsed.getLiterals(), ANY_COLUMN_ARRAY);
+        return shifted == null ? converted : shifted.getFirst();
     }
 
     @Test
@@ -1322,5 +1350,94 @@ public class TestFormulaArrayEvaluation {
         });
 
         TstUtils.validate("", en);
+    }
+
+    @Test
+    public void dh24653_doubleNegationStaticUpdate() {
+        final String[][] formulas = new String[][] {
+                {"R = - -X_[i-1]", "R = - -P"},
+                {"R = X_[i-1] + - -X", "R = P + - -X"},
+        };
+        final Table source = emptyTable(3).update("X = (int) ii + 1");
+        for (final String[] formulaPair : formulas) {
+            final Table expected = source.update("P = X_[i-1]").update(formulaPair[1]).dropColumns("P");
+            assertTableEquals(formulaPair[0], expected, source.update(formulaPair[0]));
+        }
+    }
+
+    @Test
+    public void shiftedColumnInCallBesideTimeLiteral() {
+        final Table source = emptyTable(3).update("T = epochSecondsToInstant(1704085200L + ii)");
+        final Table expected = source.update("P = T_[i-1]").update("R = plus(P, 'PT1s')").dropColumns("P");
+        assertTableEquals(expected, source.update("R = plus(T_[i-1], 'PT1s')"));
+    }
+
+    @Test
+    public void shiftedColumnBesideTimeLiteral() {
+        final Table source = emptyTable(3).update("T = epochSecondsToInstant(1704085200L + ii)");
+        final Table expected = source.update("P = T_[i-1]").update("R = P + 'PT1s'").dropColumns("P");
+        assertTableEquals(expected, source.update("R = T_[i-1] + 'PT1s'"));
+    }
+
+    @Test
+    public void dh24653_nestedShiftedColumnUpdateTicking() {
+        final String[][] formulas = new String[][] {
+                {"R = abs(X_[i-1])", "R = abs(P)"},
+                {"R = (long) X_[i-1]", "R = (long) P"},
+                {"R = -X_[i-1]", "R = -P"},
+                {"R = X_[i-1] + abs(X_[i-1])", "R = P + abs(P)"},
+        };
+        final QueryTable source = TstUtils.testRefreshingTable(i(10, 20, 30).toTracking(), intCol("X", 1, 2, 3));
+        final List<Table> actual = new LinkedList<>();
+        final List<Table> expected = new LinkedList<>();
+        for (final String[] formulaPair : formulas) {
+            actual.add(source.update(formulaPair[0]));
+            expected.add(source.update("P = X_[i-1]").update(formulaPair[1]).dropColumns("P"));
+        }
+        assertNestedShiftTicking(source, formulas, actual, expected);
+    }
+
+    @Test
+    public void dh24653_nestedShiftedColumnWhereTicking() {
+        final String[][] filters = new String[][] {
+                {"abs(X_[i-1]) == X - 1", "abs(P) == X - 1"},
+                {"(long) X_[i-1] == X - 1", "(long) P == X - 1"},
+                {"-X_[i-1] == 1 - X", "-P == 1 - X"},
+        };
+        final QueryTable source = TstUtils.testRefreshingTable(i(10, 20, 30).toTracking(), intCol("X", 1, 2, 3));
+        final List<Table> actual = new LinkedList<>();
+        final List<Table> expected = new LinkedList<>();
+        for (final String[] filterPair : filters) {
+            actual.add(source.where(filterPair[0]));
+            expected.add(source.update("P = X_[i-1]").where(filterPair[1]).dropColumns("P"));
+        }
+        assertNestedShiftTicking(source, filters, actual, expected);
+    }
+
+    /**
+     * Adds a row above all others, then removes it, so every existing row changes position each step; after each step
+     * each actual table must match its expected table.
+     */
+    private static void assertNestedShiftTicking(
+            final QueryTable source, final String[][] formulas, final List<Table> actual, final List<Table> expected) {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(5), intCol("X", 0));
+            source.notifyListeners(i(5), i(), i());
+        });
+        assertNestedShiftTablesEqual("after adding a row at the top", formulas, actual, expected);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(source, i(5));
+            source.notifyListeners(i(), i(5), i());
+        });
+        assertNestedShiftTablesEqual("after removing the top row", formulas, actual, expected);
+    }
+
+    private static void assertNestedShiftTablesEqual(
+            final String step, final String[][] formulas, final List<Table> actual, final List<Table> expected) {
+        for (int ii = 0; ii < formulas.length; ++ii) {
+            assertTableEquals(formulas[ii][0] + " " + step, expected.get(ii), actual.get(ii));
+        }
     }
 }

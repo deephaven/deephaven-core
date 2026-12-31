@@ -8,10 +8,12 @@ import io.deephaven.base.Pair;
 import io.deephaven.base.testing.JMockRule;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
+import io.deephaven.base.verify.RequirementFailure;
 import io.deephaven.engine.context.*;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
 import io.deephaven.engine.table.impl.lang.QueryLanguageParser.QueryLanguageParseException;
+import io.deephaven.engine.table.impl.lang.pass.PreparseScanner;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.util.PropertySaver;
 import io.deephaven.engine.util.PyCallableWrapper;
@@ -30,7 +32,10 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.awt.*;
+import java.lang.reflect.Method;
 import java.time.Instant;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.List;
 import java.util.*;
 
@@ -267,7 +272,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, boolean.class, new String[] {});
 
         expression = "-1";
-        resultExpression = "negate(1)";
+        resultExpression = "-1";
         check(expression, resultExpression, int.class, new String[] {});
 
         expression = "!false";
@@ -538,81 +543,86 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, char.class, new String[] {});
     }
 
+    // The text the preparse gives JavaParser; these cases have no time literals.
+    private static String preparsed(final String formula) {
+        return PreparseScanner.preparse(formula).getConvertedFormula();
+    }
+
     @Test
     public void testConvertBackticks() {
         Require.equals(
-                QueryLanguageParser.convertBackticks("`hello`"),
+                preparsed("`hello`"),
                 "convertBackticks(\"`hello`\")",
                 "\"hello\"");
 
         Require.equals(
-                QueryLanguageParser.convertBackticks("`'`"),
+                preparsed("`'`"),
                 "convertBackticks(\"`'`\")",
                 "\"'\"");
 
         Require.equals(
-                QueryLanguageParser.convertBackticks("`\"`"),
+                preparsed("`\"`"),
                 "convertBackticks(\"`\\\"`\")",
                 "\"\\\"\"");
 
         Require.equals(
-                QueryLanguageParser.convertBackticks("\"`\""),
+                preparsed("\"`\""),
                 "convertBackticks(\"\\\"`\\\"\")",
                 "\"`\"");
 
         Require.equals(
-                QueryLanguageParser.convertBackticks("`'\\\"'`"),
+                preparsed("`'\\\"'`"),
                 "convertBackticks(\"`'\\\\\\\"'`\")",
                 "\"'\\\"'\"");
 
         Require.equals(
-                QueryLanguageParser.convertBackticks("\"`abc`\""),
+                preparsed("\"`abc`\""),
                 "convertBackticks(\"\\\"`abc`\\\"\")",
                 "\"`abc`\"");
 
         Require.equals(
-                QueryLanguageParser.convertBackticks("\"`'abc`'\""),
+                preparsed("\"`'abc`'\""),
                 "convertBackticks(\"\\\"`'abc`'\\\"\")",
                 "\"`'abc`'\"");
 
         Require.equals(
-                QueryLanguageParser.convertBackticks("\"'`\""),
+                preparsed("\"'`\""),
                 "convertBackticks(\"\\\"'`\\\"\")",
                 "\"'`\"");
 
         Require.equals(
-                QueryLanguageParser.convertBackticks("`abc ` + \"def\" + \"`hij`\" + '`' + `'`"),
+                preparsed("`abc ` + \"def\" + \"`hij`\" + '`' + `'`"),
                 "convertBackticks(\"`abc ` + \\\"def\\\" + \\\"`hij`\\\" + '`' + `'`\")",
                 "\"abc \" + \"def\" + \"`hij`\" + '`' + \"'\"");
 
         // test each type of quote, escaped and contained within itself
         Require.equals(
-                QueryLanguageParser.convertBackticks("\"\\\"\""),
+                preparsed("\"\\\"\""),
                 "convertBackticks(\"\\\"\\\\\\\"\\\"\")",
                 "\"\\\"\"");
         Require.equals(
-                QueryLanguageParser.convertBackticks("`\\``"),
+                preparsed("`\\``"),
                 "convertBackticks(\"`\\\\``\")",
                 "\"\\`\"");
         Require.equals(
-                QueryLanguageParser.convertBackticks("'\\''"),
+                preparsed("'\\''"),
                 "convertBackticks(\"'\\\\''\")",
                 "'\\''");
 
         // test tick and double quote both escaped within a string
         Require.equals(
-                QueryLanguageParser.convertBackticks("`\"\\``"),
+                preparsed("`\"\\``"),
                 "convertBackticks(\"`\\\"\\\\``\")",
                 "\"\\\"\\`\"");
         // here ` is unescaped, since it is within "s
         Require.equals(
-                QueryLanguageParser.convertBackticks("\"\\\"`\""),
+                preparsed("\"\\\"`\""),
                 "convertBackticks(\"\\\"\\\\\\\"`\\\"\")",
                 "\"\\\"`\"");
 
         // confirm that standard java escaping tools are sufficient to correctly escape strings for the LangParser
         Require.equals(
-                QueryLanguageParser.convertBackticks("\"" + StringEscapeUtils.escapeJava("`\"'\\") + "\""),
+                preparsed("\"" + StringEscapeUtils.escapeJava("`\"'\\") + "\""),
                 "convertBackticks(escapeJava(\"`\\\"'\\\\\"))",
                 "\"`\\\"'\\\\\"");
     }
@@ -620,42 +630,42 @@ public class TestQueryLanguageParser {
     @Test
     public void testConvertSingleEquals() {
         Require.equals(
-                QueryLanguageParser.convertSingleEquals("a=b"),
+                preparsed("a=b"),
                 "convertSingleEquals(\"a=b\")",
                 "a==b");
 
         Require.equals(
-                QueryLanguageParser.convertSingleEquals("a=b=c==d=e==f"),
+                preparsed("a=b=c==d=e==f"),
                 "convertSingleEquals(\"a=b=c==d=e==f\")",
                 "a==b==c==d==e==f");
 
         Require.equals(
-                QueryLanguageParser.convertSingleEquals("'='"),
+                preparsed("'='"),
                 "convertSingleEquals(\"'='\")",
                 "'='");
 
         Require.equals(
-                QueryLanguageParser.convertSingleEquals("'='='='"),
+                preparsed("'='='='"),
                 "convertSingleEquals(\"'='='='\")",
                 "'='=='='");
 
         Require.equals(
-                QueryLanguageParser.convertSingleEquals("'='='='=='='"),
+                preparsed("'='='='=='='"),
                 "convertSingleEquals(\"'='='='=='='\")",
                 "'='=='='=='='");
 
         Require.equals(
-                QueryLanguageParser.convertSingleEquals("a='='=b"),
+                preparsed("a='='=b"),
                 "convertSingleEquals(\"a='='=b\")",
                 "a=='='==b");
 
         Require.equals(
-                QueryLanguageParser.convertSingleEquals("\"a=b\""),
+                preparsed("\"a=b\""),
                 "convertSingleEquals(\"a=b\")",
                 "\"a=b\"");
 
         Require.equals(
-                QueryLanguageParser.convertSingleEquals("\"a=b'\"='='"),
+                preparsed("\"a=b'\"='='"),
                 "convertSingleEquals(\"\\\"a=b'\\\"='='\")",
                 "\"a=b'\"=='='");
     }
@@ -1921,6 +1931,772 @@ public class TestQueryLanguageParser {
         }
     }
 
+    // An error inside a field access's scope is reported as itself, not as "Cannot resolve scope" around it, whose
+    // message never said what was wrong.
+    @Test
+    public void testScopeErrorReportedDirectly() throws Exception {
+        final List<String> mismatches = new ArrayList<>();
+        for (final String expression : List.of("(myString.nope).x", "myString.nope.length().x")) {
+            final String message = errors(errorMessage(expression));
+            if (message.contains("Cannot resolve scope") || !message.contains("Cannot resolve field name.")
+                    || !message.contains("Expression : myString.nope\n")) {
+                mismatches.add(expression + ":\n" + message);
+            }
+        }
+        assertTrue(String.join("\n\n", mismatches), mismatches.isEmpty());
+    }
+
+    // An intersection cast is typed as its first bound; every bound must resolve, checked when parsing rather than left
+    // to the compiler.
+    @Test
+    public void testIntersectionCasts() throws Exception {
+        final List<String> mismatches = new ArrayList<>();
+        try {
+            final QueryLanguageParser.Result result = new QueryLanguageParser(
+                    "(Comparable & java.io.Serializable) myIntObj", packageImports, classImports, staticImports,
+                    variables, variableParameterizedTypes).getResult();
+            if (result.getType() != Comparable.class) {
+                mismatches.add("valid intersection typed " + result.getType());
+            }
+        } catch (Throwable e) {
+            mismatches.add("valid intersection threw " + e);
+        }
+        try {
+            final String message = errors(errorMessage("(Comparable & Nope) myIntObj"));
+            if (!message.contains("Cannot find class : Nope")) {
+                mismatches.add("unresolved bound reported as:\n" + message);
+            }
+        } catch (Throwable e) {
+            mismatches.add("unresolved bound threw " + e);
+        }
+        assertTrue(String.join("\n\n", mismatches), mismatches.isEmpty());
+    }
+
+    // The imports, variables and type arguments must not be null; a null one is rejected by name before parsing.
+    @Test
+    public void testNullArgumentsRejected() {
+        final List<String> mismatches = new ArrayList<>();
+        final Map<String, java.util.function.Supplier<QueryLanguageParser>> cases = new LinkedHashMap<>();
+        cases.put("packageImports", () -> parse(null, classImports, staticImports, variables,
+                variableParameterizedTypes));
+        cases.put("classImports", () -> parse(packageImports, null, staticImports, variables,
+                variableParameterizedTypes));
+        cases.put("staticImports", () -> parse(packageImports, classImports, null, variables,
+                variableParameterizedTypes));
+        cases.put("variables", () -> parse(packageImports, classImports, staticImports, null,
+                variableParameterizedTypes));
+        cases.put("variableTypeArguments", () -> parse(packageImports, classImports, staticImports, variables, null));
+        cases.forEach((name, parse) -> {
+            try {
+                parse.get();
+                mismatches.add(name + ": null accepted");
+            } catch (RequirementFailure e) {
+                if (!e.getMessage().contains(name)) {
+                    mismatches.add(name + ": rejected without naming it: " + e.getMessage());
+                }
+            } catch (Throwable e) {
+                mismatches.add(name + ": threw " + e);
+            }
+        });
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // Parses myInt + 1 with the given imports and variables.
+    private static QueryLanguageParser parse(final Collection<Package> packageImports,
+            final Collection<Class<?>> classImports, final Collection<Class<?>> staticImports,
+            final Map<String, Class<?>> variables, final Map<String, Class<?>[]> variableTypeArguments) {
+        try {
+            return new QueryLanguageParser("myInt + 1", packageImports, classImports, staticImports, variables,
+                    variableTypeArguments);
+        } catch (QueryLanguageParser.QueryLanguageParseException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    // A field error names its scope as the user wrote it, not as generated Java (plus(...), intCast(...)).
+    @Test
+    public void testFieldErrorNamesScopeAsWritten() throws Exception {
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] c : new String[][] {
+                {"(myInt + 1).nope", "Scope      : (myInt + 1)\n"},
+                {"((int) myIntObj).nope", "Scope      : ((int) myIntObj)\n"}}) {
+            final String message = errors(errorMessage(c[0]));
+            if (!message.contains(c[1])) {
+                mismatches.add(c[0] + ": expected \"" + c[1].trim() + "\" in:\n" + message);
+            }
+        }
+        assertTrue(String.join("\n\n", mismatches), mismatches.isEmpty());
+    }
+
+    // Every independent error in an expression is reported, in source order, including one under an array index; one
+    // error keeps its own message, and a failed qualified name is one error.
+    @Test
+    public void testReportsEveryError() throws Exception {
+        final List<String> mismatches = new ArrayList<>();
+        final String two = errors(errorMessage("myString.nope1 + myString.nope2"));
+        if (!two.startsWith("2 errors") || two.indexOf("nope1") < 0 || two.indexOf("nope2") < two.indexOf("nope1")) {
+            mismatches.add("two errors, in order:\n" + two);
+        }
+        final String three = errors(errorMessage("plus(myString.nope1, (char) myIntObj) + myString.nope3"));
+        if (!three.startsWith("3 errors") || three.indexOf("Incompatible types") < three.indexOf("nope1")
+                || three.indexOf("nope3") < three.indexOf("Incompatible types")) {
+            mismatches.add("three errors of two kinds, in order:\n" + three);
+        }
+        final String indexed = errors(errorMessage("Math.max(myIntArray[nope], myString.nope2)"));
+        if (!indexed.startsWith("2 errors") || indexed.indexOf("Cannot find variable or class nope") < 0
+                || indexed.indexOf("nope2") < indexed.indexOf("Cannot find variable or class nope")) {
+            mismatches.add("an error under an array index, then another, in order:\n" + indexed);
+        }
+        final String chain = errorMessage("java.lang.Nope.X");
+        if (chain.contains("errors") || !chain.contains("Field Name : X")) {
+            mismatches.add("one failed qualified name, as one error:\n" + chain);
+        }
+        assertTrue(String.join("\n\n", mismatches), mismatches.isEmpty());
+    }
+
+    // The error list of a parse error's message, without the header that repeats the expression.
+    private static String errors(final String message) {
+        final int start = message.indexOf("Exception message         : ");
+        return start < 0 ? message : message.substring(start + "Exception message         : ".length());
+    }
+
+    // The parse error's message for an expression that must not parse.
+    private String errorMessage(final String expression) {
+        try {
+            new QueryLanguageParser(expression, packageImports, classImports, staticImports, variables,
+                    variableParameterizedTypes);
+        } catch (QueryLanguageParser.QueryLanguageParseException e) {
+            return e.getMessage();
+        }
+        throw new AssertionError("parsed: " + expression);
+    }
+
+    // Each method a formula calls is recorded once, however often it is called, in source order: a call before the
+    // calls in its arguments. The function an operator becomes is not a call the formula makes.
+    @Test
+    public void testUsedMethodsInBindingOrder() throws Exception {
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] c : new String[][] {
+                {"plus(myInt, 1) + plus(myInt, 2)", "QueryLanguageFunctionUtils.plus"},
+                {"myString.length() + myString.length()", "String.length"},
+                {"Math.abs(myString.length())", "Math.abs, String.length"}}) {
+            final String actual = new QueryLanguageParser(c[0], packageImports, classImports, staticImports,
+                    variables, variableParameterizedTypes).getResult().formulaMethodInvocations().getUsedMethods()
+                    .stream().map(m -> m.getDeclaringClass().getSimpleName() + "." + m.getName())
+                    .collect(Collectors.joining(", "));
+            if (!c[1].equals(actual)) {
+                mismatches.add(c[0] + "\n    expected " + c[1] + "\n    actual   " + actual);
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // A time literal is a query-scope variable holding its value, as one the user put in the scope would be.
+    @Test
+    public void testTimeLiteralsAreQueryScopeValues() throws Exception {
+        final Map<String, Object> scope = new HashMap<>(Map.of("myScopeValue", 5));
+        final QueryLanguageParser.Result result = new QueryLanguageParser("isNull('PT1s') || isNull('P2D')",
+                packageImports, classImports, staticImports, variables, variableParameterizedTypes, scope, null,
+                null).getResult();
+        final Map<String, Object> expected = new HashMap<>(scope);
+        expected.put("_duration0", java.time.Duration.ofSeconds(1));
+        expected.put("_period0", java.time.Period.ofDays(2));
+        assertEquals(expected, result.getPossibleParams());
+        assertEquals("the caller's scope is left alone", Map.of("myScopeValue", 5), scope);
+    }
+
+    // A Python attribute read is a getAttribute call, recorded for the formula validator wherever it appears.
+    @Test
+    public void testPythonFieldReadRecordsGetAttribute() throws Exception {
+        final List<String> missing = new ArrayList<>();
+        for (final String expression : List.of("myPyObject.myField", "myPyCallable.FIELD", "(int) myPyObject.myField",
+                "(int) myPyCallable.FIELD", "isNull(myPyObject.myField)")) {
+            final Collection<Method> methods = new QueryLanguageParser(expression, packageImports, classImports,
+                    staticImports, variables, variableParameterizedTypes).getResult().formulaMethodInvocations()
+                    .getUsedMethods();
+            if (methods.stream().noneMatch(m -> m.getName().equals("getAttribute"))) {
+                missing.add(expression + ": " + methods);
+            }
+        }
+        assertTrue("getAttribute not recorded:\n" + String.join("\n", missing), missing.isEmpty());
+    }
+
+    // A quoted literal that is neither a char nor a time literal fails like any other parse error.
+    @Test
+    public void testBadQuotedLiteralIsAParseException() {
+        final QueryLanguageParseException e = assertThrows(QueryLanguageParseException.class,
+                () -> new QueryLanguageParser("X + 'ab'", packageImports, classImports, staticImports, variables,
+                        variableParameterizedTypes));
+        assertTrue(e.getMessage(), e.getMessage().contains("Cannot parse literal as a datetime"));
+    }
+
+    // Indexing anything but an array calls its get, recorded as if written: it is the object's own method.
+    @Test
+    public void testIndexingRecordsGet() throws Exception {
+        final List<String> missing = new ArrayList<>();
+        for (final String[] c : new String[][] {
+                {"myHashMap[`a`]", "java.util.HashMap"},
+                {"myArrayList[0]", "java.util.ArrayList"},
+                {"myCharVector[0]", "io.deephaven.vector.CharVector"}}) {
+            final Collection<Method> methods = new QueryLanguageParser(c[0], packageImports, classImports,
+                    staticImports, variables, variableParameterizedTypes).getResult().formulaMethodInvocations()
+                    .getUsedMethods();
+            if (methods.stream().noneMatch(m -> m.getName().equals("get")
+                    && m.getDeclaringClass().getName().equals(c[1]))) {
+                missing.add(c[0] + ": " + methods);
+            }
+        }
+        assertEquals(List.of(), missing);
+    }
+
+    // variablesUsed iterates as a HashSet grown one add at a time, as the kernel formula's column map does; a copied
+    // HashSet sizes differently on JDK 17 at 12 names.
+    @Test
+    public void testVariablesUsedHashOrder() throws Exception {
+        final List<String> names = List.of("P", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K");
+        names.forEach(n -> variables.put(n, int.class));
+        final QueryLanguageParser.Result result = new QueryLanguageParser(String.join(" + ", names), packageImports,
+                classImports, staticImports, variables, variableParameterizedTypes).getResult();
+        final Set<String> grown = new HashSet<>();
+        names.forEach(grown::add);
+        assertEquals(new ArrayList<>(grown), new ArrayList<>(result.getVariablesUsed()));
+    }
+
+    // A qualified class name is a class even when a variable is named like its first segment (Python's import io):
+    // the variable is not used, and a Python object's attributes are not read.
+    @Test
+    public void testClassNameBeatsVariableNamedLikeItsPackage() throws Exception {
+        variables.put("java", int.class);
+        variables.put("io", PyObject.class);
+        final List<String> mismatches = new ArrayList<>();
+        for (final String expression : List.of("java.lang.Math.abs(-3)", "io.deephaven.util.QueryConstants.NULL_INT")) {
+            final QueryLanguageParser.Result result = new QueryLanguageParser(expression, packageImports, classImports,
+                    staticImports, variables, variableParameterizedTypes).getResult();
+            final Collection<Method> methods = result.formulaMethodInvocations().getUsedMethods();
+            if (!result.getVariablesUsed().isEmpty()
+                    || methods.stream().anyMatch(m -> m.getName().equals("getAttribute"))) {
+                mismatches.add(expression + ": variables " + result.getVariablesUsed() + ", methods " + methods);
+            }
+        }
+        assertEquals(List.of(), mismatches);
+    }
+
+    // A call through a query-scope function records the method that dispatches it, Python or Groovy, written with
+    // call or without; only a call without it is flagged as implicit. A Python method called on an object records its
+    // attribute read and the dispatch, not the wrapper the javac source creates.
+    @Test
+    public void testDispatchedCallsRecorded() throws Exception {
+        variables.put("myPyFn", PyCallableWrapper.class);
+        final List<String> mismatches = new ArrayList<>();
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            ExecutionContext.getContext().getQueryScope().putParam("myPyFn",
+                    new PyCallableWrapperDummyImpl(List.of(int.class)));
+            for (final String[] c : new String[][] {
+                    {"myPyFn(1)", "PyCallableWrapper.call(Object[])", "implicit"},
+                    {"myPyFn.call(1)", "PyCallableWrapper.call(Object[])", "explicit"},
+                    {"myClosure()", "Closure.call()", "implicit"},
+                    {"myClosure.call()", "Closure.call()", "explicit"},
+                    {"myPyObject.myPyMethod(1)", "PyObject.getAttribute(String), PyCallableWrapper.call(Object[])",
+                            "implicit"},
+                    {"myPyObject.myField", "PyObject.getAttribute(String)", "explicit"},
+                    {"new java.math.BigInteger(myString)", "new BigInteger(String)", "explicit"}}) {
+                try {
+                    final FormulaMethodInvocations invocations = new QueryLanguageParser(c[0], packageImports,
+                            classImports, staticImports, variables, variableParameterizedTypes,
+                            QueryCompilerRequestProcessor.newFormulaImportsSupplier().get().getQueryScopeVariables(),
+                            null, false, PyCallableWrapperDummyImpl.class.getName()).getResult()
+                            .formulaMethodInvocations();
+                    final String members = Stream.concat(
+                            invocations.getUsedMethods().stream()
+                                    .map(m -> m.getDeclaringClass().getSimpleName() + "." + m.getName() + "("
+                                            + Arrays.stream(m.getParameterTypes()).map(Class::getSimpleName)
+                                                    .collect(Collectors.joining(","))
+                                            + ")"),
+                            invocations.getUsedConstructors().stream()
+                                    .map(k -> "new " + k.getDeclaringClass().getSimpleName() + "("
+                                            + Arrays.stream(k.getParameterTypes()).map(Class::getSimpleName)
+                                                    .collect(Collectors.joining(","))
+                                            + ")"))
+                            .collect(Collectors.joining(", "));
+                    final String flag = invocations.hasImplicitCalls() ? "implicit" : "explicit";
+                    if (!c[1].equals(members) || !c[2].equals(flag)) {
+                        mismatches.add(c[0] + "\n    expected " + c[1] + "  [" + c[2] + "]\n    actual   " + members
+                                + "  [" + flag + "]");
+                    }
+                } catch (QueryLanguageParser.QueryLanguageParseException e) {
+                    mismatches.add(c[0] + "\n    expected " + c[1] + "\n    threw    " + e.getMessage());
+                }
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // Operators, casts and indexing over operands of each kind: today's output, which lowering them before the visit
+    // (DH-24517) must keep, and the methods recorded, which are only those the formula names, never the functions the
+    // language puts in their place; indexing's get counts as named. Functions of QueryLanguageFunctionUtils
+    // unqualified.
+    @Test
+    public void testOperatorOutputAndMethodOrder() throws Exception {
+        final Map<String, Class<?>> declared = Map.of("myPyBoolObj", Boolean.class, "myPyInt", int.class);
+        final List<String> mismatches = new ArrayList<>();
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            declared.forEach((name, returnType) -> {
+                variables.put(name, PyCallableWrapper.class);
+                ExecutionContext.getContext().getQueryScope().putParam(name,
+                        new PyCallableWrapperDummyImpl(List.of(int.class)) {
+                            @Override
+                            public Signature getSignature() {
+                                return new Signature(List.of(new Parameter("x", Set.of(int.class))), returnType);
+                            }
+                        });
+            });
+            for (final String[] c : new String[][] {
+                    // a binary operand under the Boolean wrap
+                    {"myBoolean ? myInt == 1 : myBooleanObj", "myBoolean ? (Boolean) (eq(myInt, 1)) : myBooleanObj",
+                            ""},
+                    {"myBoolean ? myInt != 1 : myBooleanObj", "myBoolean ? (Boolean) (!eq(myInt, 1)) : myBooleanObj",
+                            ""},
+                    {"myBoolean ? myIntObj == null : myBooleanObj",
+                            "myBoolean ? (Boolean) (isNull((java.lang.Object) myIntObj)) : myBooleanObj", ""},
+                    {"myBoolean ? myInt < 2 : myBooleanObj", "myBoolean ? (Boolean) (less(myInt, 2)) : myBooleanObj",
+                            ""},
+                    {"myBoolean ? -myInt > 0 : myBooleanObj",
+                            "myBoolean ? (Boolean) (greater(negate(myInt), 0)) : myBooleanObj", ""},
+                    {"myBoolean ? myBooleanObj : myInt == 1", "myBoolean ? myBooleanObj : (Boolean) (eq(myInt, 1))",
+                            ""},
+                    {"myBoolean ? myPyBoolObj(1) == true : myBooleanObj",
+                            "myBoolean ? (Boolean) (eq((java.lang.Boolean) myPyBoolObj.call(1), true)) : myBooleanObj",
+                            "PyCallableWrapper.call"},
+                    {"(Object) (myInt + 1)", "(Object) (plus(myInt, 1))", ""},
+                    // unary operators, casts and indexing, including the calls the parser adds inside them
+                    {"-myIntObj", "negate(myIntObj.intValue())", ""},
+                    {"(long) myIntObj", "longCast(intCast(myIntObj))", ""},
+                    {"-myString.length()", "negate(myString.length())", "String.length"},
+                    {"(long) myString.length()", "longCast(myString.length())", "String.length"},
+                    {"-(myInt + 1)", "negate((plus(myInt, 1)))", ""},
+                    {"(int) -myDouble", "intCast(negate(myDouble))", ""},
+                    {"!(myInt > 1)", "!(greater(myInt, 1))", ""},
+                    {"(long) myIntVector[0]", "longCast(myIntVector.get(longCast(0)))", "IntVector.get"},
+                    {"-myIntVector[0]", "negate(myIntVector.get(longCast(0)))", "IntVector.get"},
+                    // binary operators, and a function named like the one an operator becomes
+                    {"myString.length() + myString.length()", "plus(myString.length(), myString.length())",
+                            "String.length"},
+                    {"myIntVector + 1", "plusArray(VectorConversions.nullSafeVectorToArray(myIntVector), 1)", ""},
+                    {"myIntVector[0] + myIntVector[1]",
+                            "plus(myIntVector.get(longCast(0)), myIntVector.get(longCast(1)))", "IntVector.get"},
+                    {"myIntObj + myIntObj", "plus(myIntObj.intValue(), myIntObj.intValue())", ""},
+                    {"myIntObj != null", "!isNull((java.lang.Object) myIntObj)", ""},
+                    {"myIntVector[0] == null", "isNull(myIntVector.get(longCast(0)))", "IntVector.get"},
+                    {"plus(myInt, 1) + 1", "plus(plus(myInt, 1), 1)", "plus"},
+                    {"longCast(myInt) + (long) myInt", "plus(longCast(myInt), longCast(myInt))", "longCast"},
+                    // methods in the order the formula names them: a chain's receiver call first, a call before its
+                    // arguments' calls
+                    {"myString.trim().length()", "myString.trim().length()", "String.trim, String.length"},
+                    {"myString.substring(1).trim().isEmpty()", "myString.substring(1).trim().isEmpty()",
+                            "String.substring, String.trim, String.isEmpty"},
+                    {"Integer.parseInt(myString.trim())", "Integer.parseInt(myString.trim())",
+                            "Integer.parseInt, String.trim"},
+                    // Python calls as operands: the call itself is recorded, the cast of its result is not
+                    {"myPyBoolObj(1) == myBooleanObj", "eq((java.lang.Boolean) myPyBoolObj.call(1), myBooleanObj)",
+                            "PyCallableWrapper.call"},
+                    {"myPyBoolObj(1) == true", "eq((java.lang.Boolean) myPyBoolObj.call(1), true)",
+                            "PyCallableWrapper.call"},
+                    {"myPyBoolObj(1) && myBoolean", "(java.lang.Boolean) myPyBoolObj.call(1) && myBoolean",
+                            "PyCallableWrapper.call"},
+                    {"!myPyBoolObj(1)", "not((java.lang.Boolean) myPyBoolObj.call(1))", "PyCallableWrapper.call"},
+                    {"myPyBoolObj(1) == null", "isNull((java.lang.Boolean) myPyBoolObj.call(1))",
+                            "PyCallableWrapper.call"},
+                    {"myPyBoolObj(1) != null", "!isNull((java.lang.Boolean) myPyBoolObj.call(1))",
+                            "PyCallableWrapper.call"},
+                    {"myPyInt(1) + 1", "plus(intCast(myPyInt.call(1)), 1)", "PyCallableWrapper.call"},
+                    {"-myPyInt(1)", "negate(intCast(myPyInt.call(1)))", "PyCallableWrapper.call"},
+                    {"(long) myPyInt(1)", "longCast(intCast(myPyInt.call(1)))", "PyCallableWrapper.call"}}) {
+                try {
+                    // no idempotence check, as in production (FormulaAnalyzer)
+                    final QueryLanguageParser.Result r = new QueryLanguageParser(c[0], packageImports, classImports,
+                            staticImports, variables, variableParameterizedTypes,
+                            QueryCompilerRequestProcessor.newFormulaImportsSupplier().get().getQueryScopeVariables(),
+                            null, false, PyCallableWrapperDummyImpl.class.getName()).getResult();
+                    final String methods = r.formulaMethodInvocations().getUsedMethods().stream()
+                            .map(m -> m.getDeclaringClass().getSimpleName().equals("QueryLanguageFunctionUtils")
+                                    ? m.getName()
+                                    : m.getDeclaringClass().getSimpleName() + "." + m.getName())
+                            .collect(Collectors.joining(", "));
+                    if (!c[1].equals(r.getConvertedExpression()) || !c[2].equals(methods)) {
+                        mismatches.add(c[0] + "\n    expected " + c[1] + "  [" + c[2] + "]\n    actual   "
+                                + r.getConvertedExpression() + "  [" + methods + "]");
+                    }
+                } catch (QueryLanguageParser.QueryLanguageParseException e) {
+                    mismatches.add(c[0] + "\n    expected " + c[1] + "\n    threw    " + e.getMessage());
+                }
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // Argument conversions (primitive widening, unboxing, vectors to arrays, Python arguments, varargs, receiver
+    // boxing, isNull's Object cast, conditional branches): today's output, which recording the conversions as data
+    // (DH-24517, N3.3) must keep, and the methods recorded, which are the calls but none of their conversions.
+    @Test
+    public void testConversionOutputAndMethods() throws Exception {
+        final List<String> mismatches = new ArrayList<>();
+        variables.put("myScopeInt", int.class);
+        variables.put("myPyIntArrFn", PyCallableWrapper.class);
+        variables.put("myPyObjFn", PyCallableWrapper.class);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            ExecutionContext.getContext().getQueryScope().putParam("myScopeInt", 5);
+            ExecutionContext.getContext().getQueryScope().putParam("myPyIntArrFn",
+                    new PyCallableWrapperDummyImpl(List.of(int[].class)));
+            ExecutionContext.getContext().getQueryScope().putParam("myPyObjFn",
+                    new PyCallableWrapperDummyImpl(List.of(Object.class)));
+            final String toArray = "VectorConversions.nullSafeVectorToArray";
+            for (final String[] c : new String[][] {
+                    // primitive to a wider primitive parameter: the null-safe cast function
+                    {"Math.sqrt(myInt)", "Math.sqrt(doubleCast(myInt))", "Math.sqrt(double)"},
+                    {"Long.toHexString(myInt)", "Long.toHexString(longCast(myInt))", "Long.toHexString(long)"},
+                    {"Math.sqrt(myChar)", "Math.sqrt(doubleCast(myChar))", "Math.sqrt(double)"},
+                    // a box to a primitive parameter: unboxed, then widened
+                    {"Integer.toHexString(myIntObj)", "Integer.toHexString(myIntObj.intValue())",
+                            "Integer.toHexString(int)"},
+                    {"Long.toHexString(myIntObj)", "Long.toHexString(longCast(myIntObj.intValue()))",
+                            "Long.toHexString(long)"},
+                    {"Math.sqrt(myIntObj)", "Math.sqrt(doubleCast(myIntObj.intValue()))", "Math.sqrt(double)"},
+                    // a vector to an array parameter
+                    {"java.util.Arrays.toString(myIntVector)",
+                            "java.util.Arrays.toString(" + toArray + "(myIntVector))", "Arrays.toString(int[])"},
+                    {"java.util.Arrays.toString(myVector)", "java.util.Arrays.toString(" + toArray + "(myVector))",
+                            "Arrays.toString(Object[])"},
+                    // Python call arguments: vectors to arrays, an object array passed as one Object
+                    {"myPyIntArrFn(myIntVector)", "myPyIntArrFn.call(" + toArray + "(myIntVector))",
+                            "PyCallableWrapper.call(Object[])"},
+                    {"myPyObjFn(myObjectVector)", "myPyObjFn.call((java.lang.Object) " + toArray + "(myObjectVector))",
+                            "PyCallableWrapper.call(Object[])"},
+                    // varargs: primitive elements packed into an array, cast or unboxed to the component type
+                    {"java.util.stream.IntStream.of(myInt, 2)", "java.util.stream.IntStream.of(new int[] { myInt, 2 })",
+                            "IntStream.of(int[])"},
+                    {"java.util.stream.IntStream.of(myIntObj, myIntObj)",
+                            "java.util.stream.IntStream.of(new int[] { myIntObj.intValue(), myIntObj.intValue() })",
+                            "IntStream.of(int[])"},
+                    {"java.util.stream.IntStream.of(myIntVector)",
+                            "java.util.stream.IntStream.of(" + toArray + "(myIntVector))", "IntStream.of(int[])"},
+                    {"java.util.stream.LongStream.of(myInt, myLong)",
+                            "java.util.stream.LongStream.of(new long[] { longCast(myInt), myLong })",
+                            "LongStream.of(long[])"},
+                    {"java.util.stream.IntStream.of(myShort, myByte)",
+                            "java.util.stream.IntStream.of(new int[] { intCast(myShort), intCast(myByte) })",
+                            "IntStream.of(int[])"},
+                    {"String.format(myString, myInt, myDouble)", "String.format(myString, myInt, myDouble)",
+                            "String.format(String,Object[])"},
+                    {"java.util.Arrays.asList(myIntObj, 2)", "java.util.Arrays.asList(myIntObj, 2)",
+                            "Arrays.asList(Object[])"},
+                    // a primitive query-scope variable as receiver is its box
+                    {"myScopeInt.toString()", "((java.lang.Integer) myScopeInt).toString()", "Integer.toString()"},
+                    {"myScopeInt.compareTo(myIntObj)", "((java.lang.Integer) myScopeInt).compareTo(myIntObj)",
+                            "Integer.compareTo(Integer)"},
+                    // isNull of a numeric or Character box takes it as Object; Boolean and other objects as they are
+                    {"isNull(myIntObj)", "isNull((java.lang.Object) myIntObj)", "Basic.isNull(Object)"},
+                    {"isNull(myCharObj)", "isNull((java.lang.Object) myCharObj)", "Basic.isNull(Object)"},
+                    {"isNull(myBooleanObj)", "isNull(myBooleanObj)", "Basic.isNull(Object)"},
+                    // conditional branches: null beside a number is its null value, boolean beside Boolean is boxed
+                    {"myBoolean ? null : myInt", "myBoolean ? NULL_INT : myInt", ""},
+                    {"myBoolean ? myIntObj : null", "myBoolean ? myIntObj : NULL_INT", ""},
+                    {"myBoolean ? myBoolean : myBooleanObj", "myBoolean ? (Boolean) myBoolean : myBooleanObj", ""},
+                    {"myBoolean ? myBooleanObj : myBoolean", "myBoolean ? myBooleanObj : (Boolean) myBoolean", ""}}) {
+                try {
+                    final QueryLanguageParser.Result r = new QueryLanguageParser(c[0], packageImports, classImports,
+                            staticImports, variables, variableParameterizedTypes,
+                            QueryCompilerRequestProcessor.newFormulaImportsSupplier().get().getQueryScopeVariables(),
+                            null, false, PyCallableWrapperDummyImpl.class.getName()).getResult();
+                    final String methods = r.formulaMethodInvocations().getUsedMethods().stream()
+                            .map(m -> m.getDeclaringClass().getSimpleName() + "." + m.getName() + "("
+                                    + Arrays.stream(m.getParameterTypes()).map(Class::getSimpleName)
+                                            .collect(Collectors.joining(","))
+                                    + ")")
+                            .collect(Collectors.joining(", "));
+                    if (!c[1].equals(r.getConvertedExpression()) || !c[2].equals(methods)) {
+                        mismatches.add(c[0] + "\n    expected " + c[1] + "  [" + c[2] + "]\n    actual   "
+                                + r.getConvertedExpression() + "  [" + methods + "]");
+                    }
+                } catch (QueryLanguageParser.QueryLanguageParseException e) {
+                    mismatches.add(c[0] + "\n    expected " + c[1] + "\n    threw    " + e.getMessage());
+                }
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // An array passed alone to a variable arity method is that method's array, as in Java, so of(T...) binds over
+    // of(T);
+    // any other single argument still binds the fixed arity overload.
+    @Test
+    public void testArrayArgumentBindsVariableArityAsItsArray() throws Exception {
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] c : new String[][] {
+                {"java.util.stream.Stream.of(new String[] { `a`, `b` })", "Stream.of(Object[])"},
+                {"java.util.stream.Stream.of(myIntegerObjArray)", "Stream.of(Object[])"},
+                {"java.util.List.of(myIntegerObjArray)", "List.of(Object[])"},
+                {"java.util.stream.Stream.of(myString)", "Stream.of(Object)"},
+                {"java.util.List.of(myString)", "List.of(Object)"}}) {
+            final QueryLanguageParser.Result r = new QueryLanguageParser(c[0], packageImports, classImports,
+                    staticImports, variables, variableParameterizedTypes).getResult();
+            final String methods = r.formulaMethodInvocations().getUsedMethods().stream()
+                    .map(m -> m.getDeclaringClass().getSimpleName() + "." + m.getName() + "("
+                            + Arrays.stream(m.getParameterTypes()).map(Class::getSimpleName)
+                                    .collect(Collectors.joining(","))
+                            + ")")
+                    .collect(Collectors.joining(", "));
+            if (!c[1].equals(methods)) {
+                mismatches.add(c[0] + "\n    expected " + c[1] + "\n    actual   " + methods + "  (printed "
+                        + r.getConvertedExpression() + ")");
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // A null test or a Boolean-boxed conditional branch is parenthesized by what the operand becomes, not by how the
+    // user wrote it: an index into a map becomes a get call, which needs none.
+    @Test
+    public void testParenthesesFollowRewrittenOperands() throws Exception {
+        variables.put("myBitSet", java.util.BitSet.class);
+        variables.put("myPyBool", PyCallableWrapper.class);
+        final PyCallableWrapper pyBool = new PyCallableWrapperDummyImpl(List.of(int.class)) {
+            @Override
+            public Signature getSignature() {
+                return new Signature(List.of(new Parameter("x", Set.of(int.class))), boolean.class);
+            }
+        };
+        final List<String> mismatches = new ArrayList<>();
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            ExecutionContext.getContext().getQueryScope().putParam("myPyBool", pyBool);
+            for (final String[] c : new String[][] {
+                    {"myParameterizedHashMap[1] == null", "isNull((java.lang.Object) myParameterizedHashMap.get(1))"},
+                    {"myParameterizedHashMap[1] != null", "!isNull((java.lang.Object) myParameterizedHashMap.get(1))"},
+                    {"null == myParameterizedHashMap[1]", "isNull((java.lang.Object) myParameterizedHashMap.get(1))"},
+                    {"myBoolean ? myBitSet[0] : myBooleanObj", "myBoolean ? (Boolean) myBitSet.get(0) : myBooleanObj"},
+                    {"myBoolean ? myBooleanObj : myBitSet[0]", "myBoolean ? myBooleanObj : (Boolean) myBitSet.get(0)"},
+                    {"myBoolean ? (boolean) myPyObject : myBooleanObj",
+                            "myBoolean ? (Boolean) booleanPyCast(myPyObject) : myBooleanObj"},
+                    {"myBoolean ? myPyBool(1) : myBooleanObj",
+                            "myBoolean ? (Boolean) ((boolean) myPyBool.call(1)) : myBooleanObj"}}) {
+                try {
+                    final String actual = new QueryLanguageParser(c[0], packageImports, classImports, staticImports,
+                            variables, variableParameterizedTypes,
+                            QueryCompilerRequestProcessor.newFormulaImportsSupplier().get().getQueryScopeVariables(),
+                            null, true, PyCallableWrapperDummyImpl.class.getName()).getResult()
+                            .getConvertedExpression();
+                    if (!c[1].equals(actual)) {
+                        mismatches.add(c[0] + "\n    expected " + c[1] + "\n    actual   " + actual);
+                    }
+                } catch (QueryLanguageParser.QueryLanguageParseException e) {
+                    mismatches.add(c[0] + "\n    expected " + c[1] + "\n    threw    " + e.getMessage());
+                }
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // A Python function already vectorized (numba or dh_vectorize) taking two ints and returning int.
+    private static PyCallableWrapper vectorizedPyCallable() {
+        return new PyCallableWrapperDummyImpl(List.of(int.class, int.class)) {
+            @Override
+            public Signature getSignature() {
+                return new Signature(List.of(new Parameter("x", Set.of(int.class)),
+                        new Parameter("y", Set.of(int.class))), int.class);
+            }
+
+            @Override
+            public boolean isVectorized() {
+                return true;
+            }
+
+            @Override
+            public boolean isVectorizableReturnType() {
+                return true;
+            }
+        };
+    }
+
+    // Parses each expression, expecting it to be rejected with the paired message; returns the mismatches.
+    private List<String> vectorizationRejections(final Map<String, String> expectedMessages) {
+        variables.put("myVectorized", PyCallableWrapper.class);
+        final List<String> mismatches = new ArrayList<>();
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            ExecutionContext.getContext().getQueryScope().putParam("myVectorized", vectorizedPyCallable());
+            expectedMessages.forEach((expression, expected) -> {
+                try {
+                    check(expression, "", Object.class, new String[] {});
+                    mismatches.add(expression + ": parsed");
+                } catch (QueryLanguageParser.QueryLanguageParseException e) {
+                    if (!e.getMessage().contains(expected)) {
+                        mismatches.add(expression + ": expected \"" + expected + "\" in:\n" + e.getMessage());
+                    }
+                } catch (Exception e) {
+                    mismatches.add(expression + ": threw " + e);
+                }
+            });
+        }
+        return mismatches;
+    }
+
+    // A vectorized Python function's result cannot be cast; the error quotes the user's cast as written.
+    @Test
+    public void testVectorizedPythonCallCannotBeCast() {
+        // casts that become cast functions (float, long) and one that stays a cast (Object)
+        final Map<String, String> expected = new LinkedHashMap<>();
+        for (final String cast : List.of("float", "long", "Object")) {
+            final String expression = "(" + cast + ") myVectorized(myInt, myInt)";
+            expected.put(expression, "The return values of Python vectorized functions can't be cast: " + expression);
+        }
+        final List<String> mismatches = vectorizationRejections(expected);
+        assertTrue(String.join("\n\n", mismatches), mismatches.isEmpty());
+    }
+
+    // A vectorized Python call must be the whole expression; the error quotes the user's enclosing expression.
+    @Test
+    public void testVectorizedPythonCallInAnotherExpression() {
+        final Map<String, String> expected = new LinkedHashMap<>();
+        for (final String expression : List.of(
+                "2 * myVectorized(myInt, myInt)",
+                "-myVectorized(myInt, myInt)",
+                "Math.abs(myVectorized(myInt, myInt))",
+                "(myVectorized(myInt, myInt)) + 1")) {
+            expected.put(expression, "Python vectorized function can't be used in another expression: " + expression);
+        }
+        final List<String> mismatches = vectorizationRejections(expected);
+        assertTrue(String.join("\n\n", mismatches), mismatches.isEmpty());
+    }
+
+    // A vectorized Python call standing alone is accepted, also when parenthesized; pins today's output.
+    @Test
+    public void testVectorizedPythonCallAlone() throws Exception {
+        variables.put("myVectorized", PyCallableWrapper.class);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            ExecutionContext.getContext().getQueryScope().putParam("myVectorized", vectorizedPyCallable());
+            check("myVectorized(1, 2)", "intCast(myVectorized.call(1, 2))", int.class, new String[] {"myVectorized"});
+            check("(myVectorized(1, 2))", "(intCast(myVectorized.call(1, 2)))", int.class,
+                    new String[] {"myVectorized"});
+        }
+    }
+
+    // An argument the parser converts (here a vector to an array) is not a column, variable or constant to vectorize.
+    @Test
+    public void testConvertedArgumentIsNotVectorized() throws Exception {
+        // a function already vectorized in Python is rejected, quoting the argument as written
+        final List<String> mismatches = vectorizationRejections(Map.of("myVectorized(myIntVector, 1)",
+                "Invalid argument at index 0: Python vectorized function arguments can only be columns, variables, "
+                        + "and constants: myIntVector"));
+
+        // any other function is called unvectorized
+        final PyCallableWrapper autoVectorizable = new PyCallableWrapperDummyImpl(List.of(int[].class, int.class)) {
+            @Override
+            public Signature getSignature() {
+                return new Signature(List.of(new Parameter("x", Set.of(int[].class)),
+                        new Parameter("y", Set.of(int.class))), int.class);
+            }
+
+            @Override
+            public boolean isVectorizableReturnType() {
+                return true;
+            }
+        };
+        variables.put("myAutoVectorizable", PyCallableWrapper.class);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            ExecutionContext.getContext().getQueryScope().putParam("myAutoVectorizable", autoVectorizable);
+            try {
+                check("myAutoVectorizable(myIntVector, 1)",
+                        "intCast(myAutoVectorizable.call(VectorConversions.nullSafeVectorToArray(myIntVector), 1))",
+                        int.class, new String[] {"myAutoVectorizable", "myIntVector"});
+            } catch (Exception e) {
+                mismatches.add("myAutoVectorizable(myIntVector, 1): threw " + e);
+            }
+            if (autoVectorizable.isVectorizable()) {
+                mismatches.add("myAutoVectorizable(myIntVector, 1): vectorized");
+            }
+        }
+        assertTrue(String.join("\n\n", mismatches), mismatches.isEmpty());
+    }
+
+    // A cast to a nested generic class prints its type arguments (the printer writes a cast's type as written).
+    @Test
+    public void testNestedGenericCastPrintsTypeArguments() throws Exception {
+        check("(java.util.AbstractMap.SimpleEntry<String, Integer>) myObject",
+                "(java.util.AbstractMap.SimpleEntry<String, Integer>) myObject",
+                java.util.AbstractMap.SimpleEntry.class, new String[] {"myObject"});
+    }
+
+    // An implicit Python call is cast to the return type its signature declares, a boolean array becoming Boolean[].
+    @Test
+    public void testImplicitPythonCallDeclaredReturnType() throws Exception {
+        final Map<String, Class<?>> declared =
+                Map.of("myPyInt", int.class, "myPyString", String.class, "myPyBooleans", boolean[].class);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            declared.forEach((name, returnType) -> {
+                variables.put(name, PyCallableWrapper.class);
+                ExecutionContext.getContext().getQueryScope().putParam(name,
+                        new PyCallableWrapperDummyImpl(List.of(int.class)) {
+                            @Override
+                            public Signature getSignature() {
+                                return new Signature(List.of(new Parameter("x", Set.of(int.class))), returnType);
+                            }
+                        });
+            });
+            check("myPyInt(1)", "intCast(myPyInt.call(1))", int.class, new String[] {"myPyInt"});
+            check("myPyString(1)", "(java.lang.String) myPyString.call(1)", String.class,
+                    new String[] {"myPyString"});
+            check("myPyBooleans(1)", "(java.lang.Boolean[]) myPyBooleans.call(1)", Boolean[].class,
+                    new String[] {"myPyBooleans"});
+        }
+    }
+
+    // A Python call's declared-return cast used as a receiver or indexed is parenthesized, since a cast binds less
+    // tightly than member access and indexing.
+    @Test
+    public void testPythonCallReturnCastAsReceiverOrArray() throws Exception {
+        final Map<String, Class<?>> declared = Map.of("myPyBoolObj", Boolean.class, "myPyIntArr", int[].class);
+        final List<String> mismatches = new ArrayList<>();
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            declared.forEach((name, returnType) -> {
+                variables.put(name, PyCallableWrapper.class);
+                ExecutionContext.getContext().getQueryScope().putParam(name,
+                        new PyCallableWrapperDummyImpl(List.of(int.class)) {
+                            @Override
+                            public Signature getSignature() {
+                                return new Signature(List.of(new Parameter("x", Set.of(int.class))), returnType);
+                            }
+                        });
+            });
+            for (final String[] c : new String[][] {
+                    {"Boolean.toString(myPyBoolObj(1))",
+                            "Boolean.toString(((java.lang.Boolean) myPyBoolObj.call(1)).booleanValue())"},
+                    {"myPyIntArr(1)[0]", "((int[]) myPyIntArr.call(1))[0]"},
+                    {"myPyIntArr(1).length", "((int[]) myPyIntArr.call(1)).length"}}) {
+                try {
+                    // no idempotence check, as in production (FormulaAnalyzer): it would reject the output itself
+                    final String actual = new QueryLanguageParser(c[0], packageImports, classImports, staticImports,
+                            variables, variableParameterizedTypes,
+                            QueryCompilerRequestProcessor.newFormulaImportsSupplier().get().getQueryScopeVariables(),
+                            null, false, PyCallableWrapperDummyImpl.class.getName()).getResult()
+                            .getConvertedExpression();
+                    if (!c[1].equals(actual)) {
+                        mismatches.add(c[0] + "\n    expected " + c[1] + "\n    actual   " + actual);
+                    }
+                } catch (QueryLanguageParser.QueryLanguageParseException e) {
+                    mismatches.add(c[0] + "\n    expected " + c[1] + "\n    threw    " + e.getMessage());
+                }
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
     private PyCallableWrapper getMockPyCallable(Class<?>... parameterTypes) {
         return new PyCallableWrapperDummyImpl(List.of(parameterTypes));
     }
@@ -2431,30 +3207,22 @@ public class TestQueryLanguageParser {
         }
     }
 
+    // The converted expression, parsed with the static imports only: no package or class imports, no variables.
+    private String convertWithStaticImports(final String expression) throws Exception {
+        return new QueryLanguageParser(expression, Set.of(), Set.of(), staticImports, Map.of(), Map.of()).getResult()
+                .getConvertedExpression();
+    }
+
     @Test
     public void testEqualsConversion() throws Exception {
-        QueryLanguageParser.Result result =
-                new QueryLanguageParser("1==1", null, null, staticImports, null, null).getResult();
-        assertEquals("eq(1, 1)", result.getConvertedExpression());
-
-        result = new QueryLanguageParser("1=1", null, null, staticImports, null, null).getResult();
-        assertEquals("eq(1, 1)", result.getConvertedExpression());
-
-        result = new QueryLanguageParser("`me`=`you`", null, null, staticImports, null, null).getResult();
-        assertEquals("eq(\"me\", \"you\")", result.getConvertedExpression());
-
-        result = new QueryLanguageParser("1=1 || 2=2 && (3=3 && 4==4)", null, null, staticImports, null, null)
-                .getResult();
-        assertEquals("eq(1, 1) || eq(2, 2) && (eq(3, 3) && eq(4, 4))", result.getConvertedExpression());
-
-        result = new QueryLanguageParser("1<=1", null, null, staticImports, null, null).getResult();
-        assertEquals("lessEquals(1, 1)", result.getConvertedExpression());
-
-        result = new QueryLanguageParser("1>=1", null, null, staticImports, null, null).getResult();
-        assertEquals("greaterEquals(1, 1)", result.getConvertedExpression());
-
-        result = new QueryLanguageParser("1!=1", null, null, staticImports, null, null).getResult();
-        assertEquals("!eq(1, 1)", result.getConvertedExpression());
+        assertEquals("eq(1, 1)", convertWithStaticImports("1==1"));
+        assertEquals("eq(1, 1)", convertWithStaticImports("1=1"));
+        assertEquals("eq(\"me\", \"you\")", convertWithStaticImports("`me`=`you`"));
+        assertEquals("eq(1, 1) || eq(2, 2) && (eq(3, 3) && eq(4, 4))",
+                convertWithStaticImports("1=1 || 2=2 && (3=3 && 4==4)"));
+        assertEquals("lessEquals(1, 1)", convertWithStaticImports("1<=1"));
+        assertEquals("greaterEquals(1, 1)", convertWithStaticImports("1>=1"));
+        assertEquals("!eq(1, 1)", convertWithStaticImports("1!=1"));
     }
 
     /**
@@ -2629,7 +3397,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, long.class, new String[] {});
 
         expression = "1 + -1283209200466";
-        resultExpression = "plus(1, negate(1283209200466L))";
+        resultExpression = "plus(1, -1283209200466L)";
         check(expression, resultExpression, long.class, new String[] {});
     }
 
@@ -2762,12 +3530,9 @@ public class TestQueryLanguageParser {
 
     @Test
     public void testInnerClasses() throws Exception {
-        QueryLanguageParser.Result result =
-                new QueryLanguageParser(
-                        "io.deephaven.engine.table.impl.lang.TestQueryLanguageParser.InnerEnum.YEAH!=null", null,
-                        null, staticImports, null, null).getResult();
         assertEquals("!isNull(io.deephaven.engine.table.impl.lang.TestQueryLanguageParser.InnerEnum.YEAH)",
-                result.getConvertedExpression());
+                convertWithStaticImports(
+                        "io.deephaven.engine.table.impl.lang.TestQueryLanguageParser.InnerEnum.YEAH!=null"));
     }
 
     @Test
@@ -2852,7 +3617,7 @@ public class TestQueryLanguageParser {
         expression =
                 "(float)(myInt%14==0 ? null : myInt%10==0 ? 1.0F/0.0F: myInt%5==0 ? -1.0F/0.0F : (float) myIntObj*(Math.random()*2-1))";
         resultExpression =
-                "floatCast((eq(remainder(myInt, 14), 0) ? NULL_DOUBLE : eq(remainder(myInt, 10), 0) ? divide(1.0F, 0.0F) : eq(remainder(myInt, 5), 0) ? divide(negate(1.0F), 0.0F) : multiply(floatCast(intCast(myIntObj)), (minus(multiply(Math.random(), 2), 1)))))";
+                "floatCast((eq(remainder(myInt, 14), 0) ? NULL_DOUBLE : eq(remainder(myInt, 10), 0) ? divide(1.0F, 0.0F) : eq(remainder(myInt, 5), 0) ? divide(-1.0F, 0.0F) : multiply(floatCast(intCast(myIntObj)), (minus(multiply(Math.random(), 2), 1)))))";
         check(expression, resultExpression, float.class, new String[] {"myInt", "myIntObj"});
     }
 
@@ -3471,7 +4236,7 @@ public class TestQueryLanguageParser {
                 new QueryLanguageParser(expression, packageImports, classImports, staticImports,
                         variables, variableParameterizedTypes, possibleParams, null,
                         verifyIdempotence,
-                        PyCallableWrapperDummyImpl.class.getName(), null).getResult();
+                        PyCallableWrapperDummyImpl.class.getName()).getResult();
 
         assertEquals(resultType, result.getType());
         assertEquals(resultExpression, result.getConvertedExpression());

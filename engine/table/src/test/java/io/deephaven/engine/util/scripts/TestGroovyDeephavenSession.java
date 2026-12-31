@@ -34,7 +34,9 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -897,6 +899,76 @@ public class TestGroovyDeephavenSession {
                 assertSame(cl.get(), Thread.currentThread().getContextClassLoader());
             });
         }
+    }
+
+    /** The row keys of the table the session holds as {@code name}. */
+    private List<Long> rowKeys(final String name) {
+        final List<Long> keys = new ArrayList<>();
+        fetchTable(name).getRowSet().forAllRowKeys(keys::add);
+        return keys;
+    }
+
+    @Test
+    public void testScriptDefinedClassInFilter() {
+        session.evaluateScript("class MyObj {\n" +
+                "    public int a;\n" +
+                "    MyObj(int a) {\n" +
+                "        this.a = a\n" +
+                "    }\n" +
+                "}\n" +
+                "obj = new MyObj(1)\n" +
+                "result = emptyTable(3).update(\"X = (int) ii\").where(\"X == obj.a\")").throwIfError();
+        assertEquals(List.of(1L), rowKeys("result"));
+    }
+
+    @Test
+    public void testGroovyClassReloadInFilter() {
+        session.evaluateScript("public class MyClass1 { public static int getMyVar() { return 1; } }\n" +
+                "ExecutionContext.getContext().getQueryLibrary().importClass(MyClass1)\n" +
+                "t = emptyTable(3).update(\"X = (int) ii\").where(\"X == MyClass1.getMyVar()\")", "Script1")
+                .throwIfError();
+        assertEquals(List.of(1L), rowKeys("t"));
+
+        session.evaluateScript("public class MyClass1 { public static int getMyVar() { return 2; } }\n" +
+                "ExecutionContext.getContext().getQueryLibrary().importClass(MyClass1)\n" +
+                "t2 = emptyTable(3).update(\"X = (int) ii\").where(\"X == MyClass1.getMyVar()\")", "Script2")
+                .throwIfError();
+        assertEquals(List.of(2L), rowKeys("t2"));
+        assertEquals(List.of(1L), rowKeys("t"));
+    }
+
+    @Test
+    public void testSessionFQClassInFilter() {
+        session.evaluateScript("class Foo {}\n" +
+                "t = emptyTable(2).updateView(\"Y = new io.deephaven.dynamic.Foo()\").where(\"Y != null\")\n" +
+                "t2 = emptyTable(2).where(\"new io.deephaven.dynamic.Foo() != null\")").throwIfError();
+        assertEquals(List.of(0L, 1L), rowKeys("t"));
+        assertEquals(List.of(0L, 1L), rowKeys("t2"));
+    }
+
+    // Unlike a join, a filter or formula over a column of the first Foo still works after a script redefines Foo.
+    @Test
+    public void testFilterOnColumnOfRedefinedClass() {
+        session.evaluateScript("class Foo {}\n" +
+                "t1 = emptyTable(2).updateView(\"Y = new io.deephaven.dynamic.Foo()\")").throwIfError();
+        session.evaluateScript("class Foo {}\n" +
+                "f = t1.where(\"Y != null\")\n" +
+                "g = t1.where(\"!Y.equals(new io.deephaven.dynamic.Foo())\")\n" +
+                "u = t1.update(\"Z = Y != null\")").throwIfError();
+        assertEquals(List.of(0L, 1L), rowKeys("f"));
+        assertEquals(List.of(0L, 1L), rowKeys("g"));
+        assertEquals(Boolean.TRUE, fetchTable("u").getColumnSource("Z").get(0));
+    }
+
+    @Test
+    public void testStaticImportsFromGroovyClassInFilter() {
+        session.evaluateScript("class MyClass {" +
+                "  public static int field = 1;\n" +
+                "  public static int method() { return 2; }\n" +
+                "}\n" +
+                "ExecutionContext.getContext().getQueryLibrary().importStatic(MyClass)\n" +
+                "t = emptyTable(3).update(\"X = (int) ii\").where(\"X == field || X == method()\")").throwIfError();
+        assertEquals(List.of(1L, 2L), rowKeys("t"));
     }
 
     @ScriptApi

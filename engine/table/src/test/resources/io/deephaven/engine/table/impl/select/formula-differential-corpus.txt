@@ -1,0 +1,81 @@
+# Expressions FormulaDifferentialTest checks on every run, one per line, over its schema and query-scope params.
+# Seeded from the step-3 pins; add every expression a generated run finds.
+
+# arithmetic and overflow
+I + 1
+L * 2
+I / 0
+I % 0
+D / 0
+B + S
+C + 1
+1.0f / 3
+F * 2.0f
+2147483647 + 1
+
+# casts and narrowing
+(byte) I
+(short) L
+(char) I
+(int) D
+(long) F
+(int) bi
+(double) bl
+
+# null and NaN
+D == D
+D != D
+isNull(Str)
+isNull(Z)
+isNull(pnull)
+pnull == null
+Z && true
+!Z
+(I > 0) ? Str : `none`
+
+# boxed params and typed nulls from the library
+bi + 1
+bl * bi
+bd / 2
+bc + 1
+dlMaybeInt(I) + 1
+Math.max(dlMaybeInt(I), 0)
+dlMaybeInt(I) == null
+dlBoxedSum(bi, dlMaybeInt(I))
+dlMaybeDouble(D) * 2
+dlMaybeBool(I) == true
+dlMaybeStr(I) + `x`
+
+# handmade types
+P.x() + 1
+P.maybeX() == null
+P.label()
+P.shift(1).x()
+P.near(pp)
+pp.near(P)
+Tg.maybeLen()
+Tg.concat(Str).name()
+
+# strings, arrays, vectors
+Str + I
+Str.length()
+Str.startsWith(`a`)
+Str == `a`
+IA[0]
+IA.length
+IV.size()
+BD.signum()
+String.valueOf(T)
+
+# found by generated runs
+# a constant expression fails when the formula is created, the filter on the first row: the same exception
+((0 % 0L) >= 0L)
+# kernel formulas with column arrays of two element types (known, see formula-differential-known.txt)
+I_[0] + D_[0]
+# a conditional the parser types wider than javac: same value in different box types (agrees), and a null short
+# widened plainly in the formula (known, see formula-differential-known.txt)
+(('z' == 'z') ? bs : 0)
+(bz ? 0 : 'z')
+true ? S : 0
+true ? B : 0
+true ? C : 0

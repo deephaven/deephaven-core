@@ -22,7 +22,6 @@ import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
 import io.deephaven.engine.table.impl.util.codegen.CodeGenerator;
 import io.deephaven.engine.context.QueryScopeParam;
 import io.deephaven.engine.util.PyCallableWrapper;
-import io.deephaven.time.TimeLiteralReplacedExpression;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.chunk.*;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
@@ -498,10 +497,9 @@ public class ConditionFilter extends AbstractConditionFilter {
     @Override
     protected void generateFilterCode(
             @NotNull final TableDefinition tableDefinition,
-            @NotNull final TimeLiteralReplacedExpression timeConversionResult,
             @NotNull final QueryLanguageParser.Result result,
             @NotNull final QueryCompilerRequestProcessor compilationProcessor) {
-        final StringBuilder classBody = getClassBody(tableDefinition, timeConversionResult, result);
+        final StringBuilder classBody = getClassBody(tableDefinition, result);
         if (classBody == null) {
             return;
         }
@@ -542,7 +540,6 @@ public class ConditionFilter extends AbstractConditionFilter {
     @Nullable
     private StringBuilder getClassBody(
             @NotNull final TableDefinition tableDefinition,
-            @NotNull final TimeLiteralReplacedExpression timeConversionResult,
             @NotNull final QueryLanguageParser.Result result) {
         if (filterKernelClassFuture != null) {
             return null;
@@ -569,7 +566,8 @@ public class ConditionFilter extends AbstractConditionFilter {
                         .create(ExecutionContext.getContext().getQueryLibrary().getImportStrings().toArray()).build())
                 .append("\n\npublic class ").append(CLASS_NAME).append(" implements ")
                 .append(FilterKernel.class.getCanonicalName()).append("<FilterKernel.Context>{\n");
-        classBody.append("\n").append(timeConversionResult.getInstanceVariablesString()).append("\n");
+        // PARITY(DH-24517): where time-literal fields were, so other filters' text is unchanged
+        classBody.append("\n\n");
         final Indenter indenter = new Indenter();
         for (QueryScopeParam<?> param : params) {
             /*

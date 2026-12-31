@@ -132,4 +132,6 @@ ColumnExpressionValidator.allowedMethods.toString=java.lang.Object toString()
 ColumnExpressionValidator.allowedMethods.equals=java.lang.Object equals(java.lang.Object)
 ColumnExpressionValidator.allowedMethods.hashCode=java.lang.Object hashCode()
 
+# TODO: DH-24517: the functions operators and casts become (QueryLanguageFunctionUtils) are not validated, so
+# function_library only permits the functions a formula calls by name; a formula's operators work without it.
 ColumnExpressionValidator.annotationSets.default=base,vector,function_library

@@ -10,6 +10,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
+/**
+ * Checks the formulas and filters a client sends before they run, and throws for any that calls a method or constructor
+ * this validator does not allow.
+ * <p>
+ * Only the methods and constructors a formula calls by name are checked. Code that runs without the formula naming it
+ * is not:
+ * <ul>
+ * <li>a value's own methods that the language calls, such as {@code toString} when a value is concatenated with a
+ * string;</li>
+ * <li>a class's static initializer, which reading one of the class's static fields may run;</li>
+ * <li>the functions that carry out operators, casts and type conversions, such as unboxing a value, widening a
+ * primitive, or passing a vector as an array.</li>
+ * </ul>
+ */
 public interface ColumnExpressionValidator {
     WhereFilter[] validateSelectFilters(final String[] conditionalExpressions, final TableDefinition definition);
 

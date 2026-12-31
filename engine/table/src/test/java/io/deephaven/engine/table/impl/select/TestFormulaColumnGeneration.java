@@ -20,6 +20,10 @@ import org.junit.Test;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.Assert.assertTrue;
 
 public class TestFormulaColumnGeneration {
     // This is not actually a "Test", and for that reason "// @Test" is commented out.
@@ -64,6 +68,26 @@ public class TestFormulaColumnGeneration {
         final DhFormulaColumn fc = (DhFormulaColumn) getFormulaColumn();
         new ModelFileGenerator(Formula.class).validateFile(fc.generateClassBody());
         new ModelFileGenerator(FormulaKernel.class).validateFile(fc.generateKernelClassBody());
+    }
+
+    // A time literal reaches the generated class as a parameter, like a query-scope variable, not as an initializer
+    // that parses the literal.
+    @Test
+    public void timeLiteralsAreParameters() {
+        final Table table = TableTools.emptyTable(10).updateView("II=ii");
+        final FormulaColumn fc = FormulaColumn.createFormulaColumn("Value", "II == 0 ? 'PT1s' : 'PT2s'");
+        fc.initInputs(table.getRowSet(), table.getColumnSourceMap());
+        final String body = ((DhFormulaColumn) fc).generateClassBody();
+        final List<String> problems = new ArrayList<>();
+        for (final String field : List.of("_duration0", "_duration1")) {
+            if (!body.contains("private final java.time.Duration " + field + ";")) {
+                problems.add("no parameter field " + field);
+            }
+        }
+        if (body.contains("parseDuration")) {
+            problems.add("parses a literal");
+        }
+        assertTrue(String.join(", ", problems) + "\n" + body, problems.isEmpty());
     }
 
     @NotNull
