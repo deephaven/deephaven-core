@@ -66,7 +66,7 @@ An aggregation that computes the [approximate percentile](/core/javadoc/io/deeph
 
 `AggApproxPct` has these restrictions:
 
-- It supports static, add-only (including append-only), and blink tables, and any other table whose updates only add rows. On a [blink table](../../../conceptual/table-types.md#specialization-3-blink), the result covers every row the table has delivered, because aggregations ignore the rows a blink table removes each cycle. On other tables, an update that removes rows, or that modifies the input column or a key column, raises an error. For tables that have such updates, use [`AggPct`](./AggPct.md).
+- It supports static, add-only (including append-only), and blink tables, and any other table whose updates only add rows. On a [blink table](../../../conceptual/table-types.md#specialization-3-blink), the result covers every row received since the operation started, because aggregations ignore the rows a blink table removes each cycle. On other tables, an update that removes rows, or that modifies the input column or a key column, raises an error. For tables that have such updates, use [`AggPct`](./AggPct.md).
 - It accepts only primitive numeric and `char` input columns (`byte`, `short`, `int`, `long`, `float`, `double`, and `char`). It does not accept `Instant`, `boolean`, or object columns such as `BigDecimal`.
 - It cannot be used in a [rollup table](../../../how-to-guides/rollup-table.md).
 

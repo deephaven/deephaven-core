@@ -48,7 +48,7 @@ Use `AggCountWhere` in [`aggBy`](./aggBy.md) to count the rows in each group tha
 
 `AggCountWhere` also works as one of the aggregations passed to [`rollup`](../create/rollup.md). For a running or windowed count of matching rows within each group, use [`CumCountWhere`](../update-by-operations/cum-count-where.md) or [`RollingCountWhere`](../update-by-operations/rolling-count-where.md) with [`updateBy`](../update-by-operations/updateBy.md).
 
-Pass `AggCountWhere` a [`Filter`](/core/javadoc/io/deephaven/api/filter/Filter.html) object instead of filter strings when your code combines conditions with [`Filter.or`](/core/javadoc/io/deephaven/api/filter/Filter.html#or(java.util.Collection)) or [`Filter.not`](/core/javadoc/io/deephaven/api/filter/Filter.html#not(F)). Filter strings don't need to be converted: to pass a list of strings that your code builds at runtime, expand it into the `filters` arguments with the spread operator (`*`), as in `AggCountWhere("Count", *conditions)`.
+Pass `AggCountWhere` a [`Filter`](/core/javadoc/io/deephaven/api/filter/Filter.html) object instead of filter strings when your code combines conditions with [`Filter.or`](/core/javadoc/io/deephaven/api/filter/Filter.html#or(java.util.Collection)) or [`Filter.not`](/core/javadoc/io/deephaven/api/filter/Filter.html#not(F)). Filter strings do not need to be converted: to pass a list of strings that your code builds at runtime, expand it into the `filters` arguments with the spread operator (`*`), as in `AggCountWhere("Count", *conditions)`.
 
 ## Examples
 

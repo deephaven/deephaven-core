@@ -23,7 +23,7 @@ max_(cols: str | Sequence[str] | None = None, ignore_nan: bool | None = None) ->
 <ParamTable>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column.
 
 - `"X"` or `["X"]` outputs the maximum value in the `X` column for each group.
 - `["Y = X"]` outputs the maximum value in the `X` column for each group and renames it to `Y`.
@@ -52,7 +52,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `agg.max_`
 
-Use `agg.max_` in [`agg_by`](./aggBy.md) when the maximum is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the maximum is the only aggregation you need and you want it for every column that isn't a key column, use [`max_by`](./maxBy.md), which needs no aggregation object. `agg.max_` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
+Use `agg.max_` in [`agg_by`](./aggBy.md) when the maximum is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the maximum is the only aggregation you need and you want it for every column that is not a key column, use [`max_by`](./maxBy.md), which needs no aggregation object. `agg.max_` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
 
 ## Examples
 

@@ -15,7 +15,7 @@ avg(cols: str | Sequence[str] | None = None) -> Aggregation
 <ParamTable>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations, each optionally renamed with `"NewName = Source"`. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column. Every such column must have a supported type (see [Returns](#returns)), so drop other columns first.
+The source column(s) for the calculations, each optionally renamed with `"NewName = Source"`. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column. Every such column must have a supported type (see [Returns](#returns)), so drop other columns first.
 
 - `["X"]` outputs the average of values in the `X` column for each group.
 - `["Y = X"]` outputs the average of values in the `X` column for each group and renames it to `Y`.

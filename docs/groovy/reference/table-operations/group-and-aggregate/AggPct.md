@@ -39,7 +39,7 @@ The flag applies only to `int`, `long`, `float`, and `double` columns. Other col
 </Param>
 <Param name="pairs" type="String...">
 
-The input/output column name pairs. Used with `percentile`. Pass at least one column. To compute a percentile of every column that isn't a key column, use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.percentile`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#percentile(double)) instead, for example `source.aggAllBy(AggSpec.percentile(0.68), "X")` after `import io.deephaven.api.agg.spec.AggSpec`.
+The input/output column name pairs. Used with `percentile`. Pass at least one column. To compute a percentile of every column that is not a key column, use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.percentile`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#percentile(double)) instead, for example `source.aggAllBy(AggSpec.percentile(0.68), "X")` after `import io.deephaven.api.agg.spec.AggSpec`.
 
 - `"X"` outputs the requested percentile of `X` for each group.
 - `"Y = X"` outputs the requested percentile of `X` for each group and renames it to `Y`.
@@ -84,7 +84,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `AggPct`
 
-Use `AggPct` with [`aggBy`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`AggMed`](./AggMed.md), or [`medianBy`](./medianBy.md) to compute the median of every column that isn't a key column. For an approximate percentile, see [`AggApproxPct`](./AggApproxPct.md). `AggPct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which throws an error.
+Use `AggPct` with [`aggBy`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`AggMed`](./AggMed.md), or [`medianBy`](./medianBy.md) to compute the median of every column that is not a key column. For an approximate percentile, see [`AggApproxPct`](./AggApproxPct.md). `AggPct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which throws an error.
 
 ## Examples
 

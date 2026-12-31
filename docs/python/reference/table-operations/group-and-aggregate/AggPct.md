@@ -23,7 +23,7 @@ The percentile to calculate, as a fraction from 0.0 to 1.0, inclusive (for examp
 </Param>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column.
 
 - `["X"]` outputs the requested percentile of `X` for each group.
 - `["Y = X"]` outputs the requested percentile of `X` for each group and renames it to `Y`.
@@ -66,7 +66,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `agg.pct`
 
-Use `agg.pct` with [`agg_by`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`agg.median`](./AggMed.md), or [`median_by`](./medianBy.md) to compute the median of every column that isn't a key column. `agg.pct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which raises an error.
+Use `agg.pct` with [`agg_by`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`agg.median`](./AggMed.md), or [`median_by`](./medianBy.md) to compute the median of every column that is not a key column. `agg.pct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which raises an error.
 
 ## Examples
 

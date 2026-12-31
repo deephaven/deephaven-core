@@ -11,7 +11,7 @@ The vectors include null values. Rows with a null key form their own group.
 
 ## When to use `AggGroup`
 
-Use `AggGroup` instead of [`groupBy`](./groupBy.md) when the grouped vectors must come from the same [`aggBy`](./aggBy.md) call as other [aggregations](../../../conceptual/aggregations.md), or when only some columns should be grouped. [`groupBy`](./groupBy.md) groups every column that isn't a key column, while `AggGroup` groups only the columns passed to it.
+Use `AggGroup` instead of [`groupBy`](./groupBy.md) when the grouped vectors must come from the same [`aggBy`](./aggBy.md) call as other [aggregations](../../../conceptual/aggregations.md), or when only some columns should be grouped. [`groupBy`](./groupBy.md) groups every column that is not a key column, while `AggGroup` groups only the columns passed to it.
 
 `AggGroup` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table, and it is the only aggregation that [`rangeJoin`](../join/range-join.md) accepts. In a range join, each group is the set of right-table rows in a left-table row's range.
 

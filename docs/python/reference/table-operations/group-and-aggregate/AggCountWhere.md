@@ -44,7 +44,7 @@ Use `agg.count_where` in [`agg_by`](./aggBy.md) to count the rows in each group 
 
 `agg.count_where` also works as one of the aggregations passed to [`rollup`](../create/rollup.md). For a running or windowed count of matching rows within each group, use [`cum_count_where`](../update-by-operations/cum-count-where.md), [`rolling_count_where_tick`](../update-by-operations/rolling-count-where-tick.md), or [`rolling_count_where_time`](../update-by-operations/rolling-count-where-time.md) with [`update_by`](../update-by-operations/updateBy.md).
 
-Pass `agg.count_where` a [`Filter`](/core/pydoc/code/deephaven.filters.html#deephaven.filters.Filter) object instead of a filter string when your code combines conditions with [`or_`](/core/pydoc/code/deephaven.filters.html#deephaven.filters.or_) or [`not_`](/core/pydoc/code/deephaven.filters.html#deephaven.filters.not_), or builds them with the other functions in [`deephaven.filters`](/core/pydoc/code/deephaven.filters.html). Filter strings don't need to be converted: a list of strings that your code builds at runtime can be passed to `filters` as it is.
+Pass `agg.count_where` a [`Filter`](/core/pydoc/code/deephaven.filters.html#deephaven.filters.Filter) object instead of a filter string when your code combines conditions with [`or_`](/core/pydoc/code/deephaven.filters.html#deephaven.filters.or_) or [`not_`](/core/pydoc/code/deephaven.filters.html#deephaven.filters.not_), or builds them with the other functions in [`deephaven.filters`](/core/pydoc/code/deephaven.filters.html). Filter strings do not need to be converted: a list of strings that your code builds at runtime can be passed to `filters` as it is.
 
 ## Examples
 

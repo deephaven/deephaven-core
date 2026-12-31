@@ -2,7 +2,7 @@
 title: aggAllBy
 ---
 
-`aggAllBy` groups a table's rows by its key columns and applies one [aggregation](../../../conceptual/aggregations.md) to every column that isn't a key column. The result has one row for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation). When you pass no key columns, the whole table is one group.
+`aggAllBy` groups a table's rows by its key columns and applies one [aggregation](../../../conceptual/aggregations.md) to every column that is not a key column. The result has one row for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation). When you pass no key columns, the whole table is one group.
 
 ## Syntax
 
@@ -17,7 +17,7 @@ aggAllBy(spec, groupByColumns)
 <ParamTable>
 <Param name="spec" type="AggSpec">
 
-The [`AggSpec`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html) to apply to every column that isn't a key column. An `AggSpec` holds only an aggregation's options, not the columns it aggregates, so `aggAllBy` takes an `AggSpec` rather than an [`Aggregation`](/core/javadoc/io/deephaven/api/agg/Aggregation.html). See [AggSpec options](#aggspec-options).
+The [`AggSpec`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html) to apply to every column that is not a key column. An `AggSpec` holds only an aggregation's options, not the columns it aggregates, so `aggAllBy` takes an `AggSpec` rather than an [`Aggregation`](/core/javadoc/io/deephaven/api/agg/Aggregation.html). See [AggSpec options](#aggspec-options).
 
 </Param>
 <Param name="groupByColumns" type="String..." optional>
@@ -96,11 +96,11 @@ For details on each option, see the [`AggSpec` Javadoc](/core/javadoc/io/deephav
 
 ## When to use `aggAllBy`
 
-Use `aggAllBy` to apply the same [aggregation](../../../conceptual/aggregations.md) to every column that isn't a key column, keeping the original column names. To apply different [aggregations](../../../conceptual/aggregations.md) to different columns, or to rename the output columns, use [`aggBy`](./aggBy.md).
+Use `aggAllBy` to apply the same [aggregation](../../../conceptual/aggregations.md) to every column that is not a key column, keeping the original column names. To apply different [aggregations](../../../conceptual/aggregations.md) to different columns, or to rename the output columns, use [`aggBy`](./aggBy.md).
 
 ## Examples
 
-In this example, `aggAllBy` uses [`AggSpec.median`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#median()) to return the [median](./AggMed.md) of each column that isn't a key column (`Y` and `Number`), grouped by `X`.
+In this example, `aggAllBy` uses [`AggSpec.median`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#median()) to return the [median](./AggMed.md) of each column that is not a key column (`Y` and `Number`), grouped by `X`.
 
 ```groovy order=source,result
 import io.deephaven.api.agg.spec.*

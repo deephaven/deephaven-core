@@ -15,7 +15,7 @@ AggAbsSum(pairs...)
 <ParamTable>
 <Param name="pairs" type="String...">
 
-The source column(s) for the calculations. To sum the absolute values of every column that isn't a key column, pass [`AggSpec.absSum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#absSum()) to [`aggAllBy`](./AggAllBy.md) instead.
+The source column(s) for the calculations. To sum the absolute values of every column that is not a key column, pass [`AggSpec.absSum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#absSum()) to [`aggAllBy`](./AggAllBy.md) instead.
 
 - `"X"` outputs the sum of absolute values in the `X` column for each group.
 - `"Y = X"` outputs the sum of absolute values in the `X` column for each group, in an output column named `Y`.
@@ -43,7 +43,7 @@ The sum excludes null values. A group that contains only null values produces a 
 
 ## When to use `AggAbsSum`
 
-Use `AggAbsSum` to compute the sum of absolute values alongside [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`aggBy`](./aggBy.md) call. When the sum of absolute values is the only aggregation you need and you want it for every column that isn't a key column, use [`absSumBy`](./absSumBy.md), which needs no aggregation object.
+Use `AggAbsSum` to compute the sum of absolute values alongside [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`aggBy`](./aggBy.md) call. When the sum of absolute values is the only aggregation you need and you want it for every column that is not a key column, use [`absSumBy`](./absSumBy.md), which needs no aggregation object.
 
 `AggAbsSum` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
 

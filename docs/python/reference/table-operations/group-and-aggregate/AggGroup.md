@@ -11,7 +11,7 @@ The vectors include null values. Rows with a null key form their own group.
 
 ## When to use `agg.group`
 
-Use `agg.group` instead of [`group_by`](./groupBy.md) when the grouped vectors must come from the same [`agg_by`](./aggBy.md) call as other [aggregations](../../../conceptual/aggregations.md), or when only some columns should be grouped. [`group_by`](./groupBy.md) groups every column that isn't a key column, while `agg.group` groups only the columns listed in `cols`.
+Use `agg.group` instead of [`group_by`](./groupBy.md) when the grouped vectors must come from the same [`agg_by`](./aggBy.md) call as other [aggregations](../../../conceptual/aggregations.md), or when only some columns should be grouped. [`group_by`](./groupBy.md) groups every column that is not a key column, while `agg.group` groups only the columns listed in `cols`.
 
 `agg.group` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table, and it is the only aggregation that [`range_join`](../join/range-join.md) accepts. In a range join, each group is the set of right-table rows in a left-table row's range.
 
@@ -26,7 +26,7 @@ group(cols: str | Sequence[str] | None = None) -> Aggregation
 <ParamTable>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) whose values are collected into vectors. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
+The source column(s) whose values are collected into vectors. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column.
 
 - `["X"]` outputs a [vector](../../../conceptual/arrays-vs-vectors.md) of all values in the `X` column for each group.
 - `["Y = X"]` outputs a [vector](../../../conceptual/arrays-vs-vectors.md) of all values in the `X` column for each group, renamed to `Y`.

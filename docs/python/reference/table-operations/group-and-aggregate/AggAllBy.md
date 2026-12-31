@@ -2,7 +2,7 @@
 title: agg_all_by
 ---
 
-`agg_all_by` groups a table's rows by its key columns and applies one [aggregation](../../../conceptual/aggregations.md) to every column that isn't a key column. The result has one row for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation). When you pass no key columns, the whole table is one group.
+`agg_all_by` groups a table's rows by its key columns and applies one [aggregation](../../../conceptual/aggregations.md) to every column that is not a key column. The result has one row for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation). When you pass no key columns, the whole table is one group.
 
 ## Syntax
 
@@ -15,7 +15,7 @@ agg_all_by(agg: Aggregation, by: str | Sequence[str] | None = None) -> Table
 <ParamTable>
 <Param name="agg" type="Aggregation">
 
-The aggregation to apply to every column that isn't a key column, created with a function from [`deephaven.agg`](/core/pydoc/code/deephaven.agg.html#module-deephaven.agg). See [Accepted aggregations](#accepted-aggregations). `agg_all_by` ignores the aggregation's `cols` argument.
+The aggregation to apply to every column that is not a key column, created with a function from [`deephaven.agg`](/core/pydoc/code/deephaven.agg.html#module-deephaven.agg). See [Accepted aggregations](#accepted-aggregations). `agg_all_by` ignores the aggregation's `cols` argument.
 
 `agg_all_by` raises an error for these [aggregations](../../../conceptual/aggregations.md):
 
@@ -71,11 +71,11 @@ A new table with one row per group. It holds the key columns and one column for 
 
 ## When to use `agg_all_by`
 
-Use `agg_all_by` to apply the same [aggregation](../../../conceptual/aggregations.md) to every column that isn't a key column, keeping the original column names. To apply different [aggregations](../../../conceptual/aggregations.md) to different columns, or to rename the output columns, use [`agg_by`](./aggBy.md).
+Use `agg_all_by` to apply the same [aggregation](../../../conceptual/aggregations.md) to every column that is not a key column, keeping the original column names. To apply different [aggregations](../../../conceptual/aggregations.md) to different columns, or to rename the output columns, use [`agg_by`](./aggBy.md).
 
 ## Examples
 
-In this example, `agg_all_by` uses [`agg.median`](./AggMed.md) to return the [median](./AggMed.md) of each column that isn't a key column (`Y` and `Number`), grouped by `X`.
+In this example, `agg_all_by` uses [`agg.median`](./AggMed.md) to return the [median](./AggMed.md) of each column that is not a key column (`Y` and `Number`), grouped by `X`.
 
 ```python order=source,result
 from deephaven import new_table

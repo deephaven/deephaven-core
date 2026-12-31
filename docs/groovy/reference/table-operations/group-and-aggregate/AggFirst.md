@@ -35,7 +35,7 @@ An aggregation that computes the first value of each input column for each group
 
 ## When to use `AggFirst`
 
-Use `AggFirst` in [`aggBy`](./aggBy.md) when the first value is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. To take the first value by the order of a sort column instead of source-table order, use [`AggSortedFirst`](./AggSortedFirst.md). When the first value is the only aggregation you need and you want it for every column that isn't a key column, use [`firstBy`](./firstBy.md), which needs no aggregation object. `AggFirst` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
+Use `AggFirst` in [`aggBy`](./aggBy.md) when the first value is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. To take the first value by the order of a sort column instead of source-table order, use [`AggSortedFirst`](./AggSortedFirst.md). When the first value is the only aggregation you need and you want it for every column that is not a key column, use [`firstBy`](./firstBy.md), which needs no aggregation object. `AggFirst` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
 
 ## Examples
 

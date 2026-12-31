@@ -15,7 +15,7 @@ count_distinct(cols: str | Sequence[str] | None = None, count_nulls: bool = Fals
 <ParamTable>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column.
 
 - `["X"]` outputs the number of distinct values in the `X` column for each group.
 - `["Y = X"]` outputs the number of distinct values in the `X` column for each group, in an output column named `Y`.

@@ -15,7 +15,7 @@ abs_sum(cols: str | Sequence[str] | None = None) -> Aggregation
 <ParamTable>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column.
 
 - `["X"]` outputs the sum of absolute values in the `X` column for each group.
 - `["Y = X"]` outputs the sum of absolute values in the `X` column for each group, in an output column named `Y`.
@@ -45,7 +45,7 @@ The sum excludes null values. A group that contains only null values produces a 
 
 ## When to use `agg.abs_sum`
 
-Use `agg.abs_sum` to compute the sum of absolute values alongside [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`agg_by`](./aggBy.md) call. When the sum of absolute values is the only aggregation you need and you want it for every column that isn't a key column, use [`abs_sum_by`](./AbsSumBy.md), which needs no aggregation object.
+Use `agg.abs_sum` to compute the sum of absolute values alongside [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`agg_by`](./aggBy.md) call. When the sum of absolute values is the only aggregation you need and you want it for every column that is not a key column, use [`abs_sum_by`](./AbsSumBy.md), which needs no aggregation object.
 
 `agg.abs_sum` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
 

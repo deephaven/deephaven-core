@@ -21,7 +21,7 @@ If `true`, [null values](../../query-language/types/nulls.md) appear in the outp
 </Param>
 <Param name="pairs" type="String...">
 
-The source column(s) for the calculations. To collect the distinct values of every column that isn't a key column, pass [`AggSpec.distinct`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct()) or [`AggSpec.distinct(includeNulls)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct(boolean)) to [`aggAllBy`](./AggAllBy.md) instead.
+The source column(s) for the calculations. To collect the distinct values of every column that is not a key column, pass [`AggSpec.distinct`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct()) or [`AggSpec.distinct(includeNulls)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct(boolean)) to [`aggAllBy`](./AggAllBy.md) instead.
 
 - `"X"` outputs the distinct values in the `X` column for each group.
 - `"Y = X"` outputs the distinct values in the `X` column for each group to an output column named `Y`.

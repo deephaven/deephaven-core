@@ -15,7 +15,7 @@ AggAvg(pairs...)
 <ParamTable>
 <Param name="pairs" type="String...">
 
-The input/output column name pairs: the source column(s) for the calculations, each optionally renamed. To average every column that isn't a key column, use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.avg`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#avg()) instead, for example `source.aggAllBy(AggSpec.avg(), "X")` after `import io.deephaven.api.agg.spec.AggSpec`. Every such column must have a supported type (see [Returns](#returns)), so drop other columns first.
+The input/output column name pairs: the source column(s) for the calculations, each optionally renamed. To average every column that is not a key column, use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.avg`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#avg()) instead, for example `source.aggAllBy(AggSpec.avg(), "X")` after `import io.deephaven.api.agg.spec.AggSpec`. Every such column must have a supported type (see [Returns](#returns)), so drop other columns first.
 
 - `"X"` outputs the average of values in the `X` column for each group.
 - `"Y = X"` outputs the average of values in the `X` column for each group and renames it to `Y`.

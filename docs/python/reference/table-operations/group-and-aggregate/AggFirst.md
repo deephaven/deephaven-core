@@ -17,7 +17,7 @@ first(cols: str | Sequence[str] | None = None) -> Aggregation
 <ParamTable>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column.
 
 - `["X"]` outputs the first value in the `X` column for each group.
 - `["Y = X"]` outputs the first value in the `X` column for each group and renames it to `Y`.
@@ -35,7 +35,7 @@ An aggregation that computes the first value of each input column for each group
 
 ## When to use `agg.first`
 
-Use `agg.first` in [`agg_by`](./aggBy.md) when the first value is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. To take the first value by the order of a sort column instead of source-table order, use [`agg.sorted_first`](./AggSortedFirst.md). When the first value is the only aggregation you need and you want it for every column that isn't a key column, use [`first_by`](./firstBy.md), which needs no aggregation object. `agg.first` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
+Use `agg.first` in [`agg_by`](./aggBy.md) when the first value is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. To take the first value by the order of a sort column instead of source-table order, use [`agg.sorted_first`](./AggSortedFirst.md). When the first value is the only aggregation you need and you want it for every column that is not a key column, use [`first_by`](./firstBy.md), which needs no aggregation object. `agg.first` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
 
 ## Examples
 
