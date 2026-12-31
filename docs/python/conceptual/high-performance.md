@@ -44,7 +44,7 @@ When you add a column, you choose between two costs:
 
 See [Select and create columns](../how-to-guides/use-select-view-update.md) for a full comparison.
 
-The engine also shares whole results. For certain operations, such as a [`sort`](../reference/table-operations/sort/sort.md) or an [aggregation](./aggregations.md), repeating the same operation on the same table returns the existing result, as long as that result is still in use. Other operations, such as a [`natural_join`](../reference/table-operations/join/natural-join.md) or an [`update`](../reference/table-operations/select/update.md) that calculates a new column, run again each time, so assign the result to a variable and reuse it.
+The engine also shares whole results. For certain operations, such as a [`sort`](../reference/table-operations/sort/sort.md) or an [aggregation](./aggregations.md), repeating the same operation on the same table can return the existing result instead of calculating it again. Don't depend on this in your own code. To be sure that work is shared, assign the result to a variable and reuse it.
 
 ## Skip data that can't match
 
@@ -61,10 +61,10 @@ You partition your files, sort tables, and create indexes yourself. The engine d
 
 - **Filter on partitioning columns first.** Ruling out whole files is usually the biggest saving available. Make this filter the first thing you do to the table, because other operations, such as [`update`](../reference/table-operations/select/update.md), open every file.
 - **Filter before you load data into memory.** The engine can skip files and row groups only while the data is still in files. If you call [`select`](../reference/table-operations/select/select.md) first, the engine reads every value before your filter can rule any out.
-- **Pass filters together.** In a single [`where`](../reference/table-operations/filter/where.md), the engine first runs the filters that it can answer with the least work, even if you write them last. It runs the remaining filters in the order that you write them, so put the filter that removes the most rows first.
+- **Pass filters together.** In a single [`where`](../reference/table-operations/filter/where.md), the engine can start with the filters that take the least work, even if you write them last. For the rest, put the filter that removes the most rows first.
 - **Avoid filters that fix the order.** [Filters that must run in order](./query-engine/parallelization.md) limit how far the engine can rearrange them. So do filters that call Python functions.
 
-These techniques apply to live tables too. When new rows arrive, the engine can rule them out in the same ways. The exception is a [data index](#look-up-instead-of-search) on the whole table, which [`where`](../reference/table-operations/filter/where.md) uses only when it first filters the table, not when the table updates. [Predicate Pushdown Filtering](../how-to-guides/predicate-pushdown.md) describes each technique, the order the engine tries them in, and how to tune them.
+These techniques apply to live tables too. When new rows arrive, the engine can rule them out in the same ways. The exception is a [data index](#look-up-instead-of-search) on the whole table, which helps mainly when a query first filters the table. [Predicate Pushdown Filtering](../how-to-guides/predicate-pushdown.md) describes each technique, the order the engine tries them in, and how to tune them.
 
 ## Look up instead of search
 
@@ -133,13 +133,13 @@ You can also [save an index with a Parquet file](../how-to-guides/data-indexes.m
 
 The cost of maintaining an index matters most for long-running queries. Most operations use an index only to calculate their first result. After that, they [process only what changed](#process-only-what-changed) and don't need it.
 
-So on a live table, an index makes new queries start faster, in exchange for a little work whenever the table's rows or keys change. That's worth it when queries keep starting from the same table. It isn't when a few queries start once and run all day.
+So on a live table, an index makes new queries start faster, in exchange for a little work whenever the table's rows or keys change. That's worth it when queries keep starting from the same table. It usually isn't when a few queries start once and run all day. The exception is [`where_in`](../reference/table-operations/filter/where-in.md), which can keep using the index each time its set table changes.
 
 ### When the engine ignores an index
 
 Having an index doesn't guarantee that the engine uses it. The most common reasons that it reads the table directly are:
 
-- **Each key has too few rows.** An index saves the most when each key covers many rows. If most keys have only a few, using the index can cost more than reading the table. [`where`](../reference/table-operations/filter/where.md) and [`sort`](../reference/table-operations/sort/sort.md) both check this before they use an index.
+- **Each key has too few rows.** An index saves the most when each key covers many rows. If most keys have only a few, using the index can cost more than reading the table.
 - **The keys don't match.** An [aggregation](./aggregations.md) by `Sym` doesn't use an index on both `Sym` and `Exchange`. A [`where`](../reference/table-operations/filter/where.md) on `Sym` can use it.
 - **The operation can't use one.** [`join`](../reference/table-operations/join/join.md) never does, for example, but [`natural_join`](../reference/table-operations/join/natural-join.md) can.
 
@@ -167,7 +167,7 @@ Sometimes one changed row affects many others. These cases explain many slow upd
 
 - **The right side of a [`natural_join`](../reference/table-operations/join/natural-join.md).** Suppose a million trades match one row in a table of companies. A change to that row marks a million rows in the result as modified. Every later step that uses the changed columns then has to process them.
 - **The set table of a [`where_in`](../reference/table-operations/filter/where-in.md).** The set table holds the keys that [`where_in`](../reference/table-operations/filter/where-in.md) filters by. When it gains a key, any row that was filtered out before could now match. The engine has to check those rows again, unless it can find the matches in a [data index](../how-to-guides/data-indexes.md).
-- **A [`sort`](../reference/table-operations/sort/sort.md) with rows arriving in the middle of the sorted order.** The engine leaves unused row keys, so a new row usually moves only a few of its neighbors. When many rows arrive in the same region, it has to move many more.
+- **A [`sort`](../reference/table-operations/sort/sort.md) with rows arriving in the middle of the sorted order.** A new row usually moves only a few of its neighbors. When many rows arrive in the same region, it has to move many more.
 
 You can often reduce this extra work. In a [`natural_join`](../reference/table-operations/join/natural-join.md), name only the columns you need from the right table, because the [join](../reference/table-operations/join/natural-join.md) ignores changes to the others. If you need a [`sort`](../reference/table-operations/sort/sort.md) only to display the data, do it last, so that no other operation has to process the rows that move.
 
@@ -182,7 +182,7 @@ The engine uses all available processors by default, in two ways:
 - Tables that don't depend on each other update at the same time.
 - Some operations split their own work across threads.
 
-A formula or filter is _stateful_ if it depends on the order in which its rows are evaluated, or if it changes something outside itself. A stateful formula or filter can give wrong results when several threads run it at once, so you have to tell the engine to run it serially, one row after another. If two formulas in the same [`update`](../reference/table-operations/select/update.md) use the same outside state, also add a [Barrier](../reference/query-language/types/Barrier.md), which makes one formula finish before the other starts. Both are slower, so avoid stateful formulas and filters where you can. [Parallelizing queries](./query-engine/parallelization.md) explains the rules, and [partitioned tables](../how-to-guides/partitioned-tables.md) let you divide the work yourself.
+A formula or filter is _stateful_ if it depends on the order in which its rows are evaluated, or if it changes something outside itself. A stateful formula or filter can give wrong results when several threads run it at once, so you have to tell the engine to run it serially, one row after another. If two formulas in the same [`update`](../reference/table-operations/select/update.md) use the same outside state, also add a [Barrier](../reference/query-language/types/Barrier.md), which makes one formula finish before the other starts. Both are slower, so avoid stateful formulas and filters where you can. [Parallelization](./query-engine/parallelization.md) explains the rules, and [partitioned tables](../how-to-guides/partitioned-tables.md) let you divide the work yourself.
 
 ### Update less often
 
@@ -222,7 +222,7 @@ These strategies build on each other. Sharing row sets lets one index serve many
 - [Aggregations in Deephaven](./aggregations.md)
 - [Deephaven's design](./deephaven-design.md)
 - [Incremental update model](./table-update-model.md)
-- [Parallelizing queries](./query-engine/parallelization.md)
+- [Parallelization](./query-engine/parallelization.md)
 - [Troubleshoot query performance](./troubleshooting-steps.md)
 - [Create and use partitioned tables](../how-to-guides/partitioned-tables.md)
 - [Data indexes](../how-to-guides/data-indexes.md)
