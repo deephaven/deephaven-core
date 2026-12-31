@@ -435,9 +435,10 @@ final class HashMapLockFreeKnVn implements NullableLongLongMapTestAccessors {
             //
             // What decays is the capacity requested, not the one built: the primes the bucket counts round up to are in
             // places further apart than one step of the decay, which would then round back up to where it started.
-            final int roomy =
+            final int capacityWithHeadroom =
                     (int) Math.min(requestedCapacity, 2L * capacityForExpectedEntries(nonEmptySlots, loadFactor));
-            desiredInitialCapacity = Math.max(minimumCapacity, Math.max(roomy, decay(requestedCapacity)));
+            desiredInitialCapacity =
+                    Math.max(minimumCapacity, Math.max(capacityWithHeadroom, decay(requestedCapacity)));
         }
         rememberShapeOf(keysAndValues);
         resetToNullImpl();
