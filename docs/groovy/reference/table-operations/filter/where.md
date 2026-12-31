@@ -9,7 +9,7 @@ The [`where`](#syntax) method filters rows of data from the source table.
 
 ## Syntax
 
-```
+```groovy syntax
 table.where(filters...)
 table.where(filter)
 ```
@@ -19,7 +19,7 @@ table.where(filter)
 <ParamTable>
 <Param name="filters" type="String...">
 
-One or more formulas for filtering, each passed as a separate [String](../../query-language/types/strings.md) argument.
+One or more filter conditions, each passed as a separate [String](../../query-language/types/strings.md) argument. The result keeps only the rows that pass every filter.
 
 </Param>
 <Param name="filter" type="Filter">
@@ -42,7 +42,7 @@ source = newTable(
     stringCol("Letter", "A", "C", "F", "B", "E", "D", "A"),
     intCol("Number", NULL_INT, 2, 1, NULL_INT, 4, 5, 3),
     stringCol("Color", "red", "blue", "orange", "purple", "yellow", "pink", "blue"),
-    intCol("Code", 12, 13, 11, NULL_INT, 16, 14, NULL_INT),
+    intCol("Code", 12, 14, 11, NULL_INT, 16, 14, NULL_INT),
 )
 
 result = source.where("Color = `blue`")
@@ -55,7 +55,7 @@ source = newTable(
     stringCol("Letter", "A", "C", "F", "B", "E", "D", "A"),
     intCol("Number", NULL_INT, 2, 1, NULL_INT, 4, 5, 3),
     stringCol("Color", "red", "blue", "orange", "purple", "yellow", "pink", "blue"),
-    intCol("Code", 12, 13, 11, NULL_INT, 16, 14, NULL_INT),
+    intCol("Code", 12, 14, 11, NULL_INT, 16, 14, NULL_INT),
 )
 
 result = source.where("Number > 3")
@@ -68,13 +68,13 @@ source = newTable(
     stringCol("Letter", "A", "C", "F", "B", "E", "D", "A"),
     intCol("Number", NULL_INT, 2, 1, NULL_INT, 4, 5, 3),
     stringCol("Color", "red", "blue", "orange", "purple", "yellow", "pink", "blue"),
-    intCol("Code", 12, 13, 11, NULL_INT, 16, 14, NULL_INT),
+    intCol("Code", 12, 14, 11, NULL_INT, 16, 14, NULL_INT),
 )
 
 result = source.where("Color = `blue`", "Number > 2")
 ```
 
-The following returns rows where `Color` is `blue` or `Number` is greater than 3.
+The following returns rows where `Color` is `blue` or `Number` is greater than 3. [`FilterOr.of`](/core/javadoc/io/deephaven/api/filter/FilterOr.html) combines the two conditions into one filter.
 
 ```groovy order=source,result
 import io.deephaven.api.filter.FilterOr
@@ -84,23 +84,23 @@ source = newTable(
     stringCol("Letter", "A", "C", "F", "B", "E", "D", "A"),
     intCol("Number", NULL_INT, 2, 1, NULL_INT, 4, 5, 3),
     stringCol("Color", "red", "blue", "orange", "purple", "yellow", "pink", "blue"),
-    intCol("Code", 12, 13, 11, NULL_INT, 16, 14, NULL_INT),
+    intCol("Code", 12, 14, 11, NULL_INT, 16, 14, NULL_INT),
 )
 
 result = source.where(FilterOr.of(Filter.from("Color = `blue`", "Number > 3")))
 ```
 
-The following shows how to apply a custom function as a filter. The function call must be explicitly cast to a `(boolean)`, because the query-language compiler cannot determine a closure's return type and so types the call as `Object`. A native method with a declared `boolean` return type does not need the cast.
+The following example applies a custom function as a filter. The function call must be explicitly cast to a `(boolean)`, because the query-language compiler cannot determine a closure's return type and so types the call as `Object`. A native method with a declared `boolean` return type does not need the cast.
 
-```groovy order=source,result_filtered,result_not_filtered
-my_filter = { int a -> a <= 4 }
+```groovy order=source,resultFiltered,resultNotFiltered
+myFilter = { int a -> a <= 4 }
 
 source = newTable(
     intCol("IntegerColumn", 1, 2, 3, 4, 5, 6, 7, 8)
 )
 
-result_filtered = source.where("(boolean)my_filter(IntegerColumn)")
-result_not_filtered = source.where("!((boolean)my_filter(IntegerColumn))")
+resultFiltered = source.where("(boolean)myFilter(IntegerColumn)")
+resultNotFiltered = source.where("!((boolean)myFilter(IntegerColumn))")
 ```
 
 ## Control filter evaluation order
@@ -109,7 +109,7 @@ When [`where`](#syntax) receives several filters, Deephaven evaluates them one a
 
 The order of the filters depends on whether each one is stateless or stateful:
 
-- A **stateless** filter is one that Deephaven assumes is safe to evaluate in parallel. By default, a conditional formula filter is stateless. [Stateless by default](../../../conceptual/query-table-configuration.md#stateless-by-default) describes the setting.
+- A **stateless** filter is one that Deephaven assumes is safe to evaluate in parallel. By default, a conditional formula filter, which tests rows with a boolean expression such as `Number % 2 == 0`, is stateless. [Stateless by default](../../../conceptual/query-table-configuration.md#stateless-by-default) describes the setting.
 - A **stateful** filter is one that Deephaven does not assume is safe to evaluate in parallel. These filters are stateful:
   - A filter marked serial with [`withSerial`](../../query-language/types/Filter.md#withserial).
   - A conditional formula filter, when [stateless by default](../../../conceptual/query-table-configuration.md#stateless-by-default) is turned off.
@@ -126,7 +126,7 @@ Deephaven applies these rules:
 
 To guarantee a specific order, use [`withSerial`](../../query-language/types/Filter.md#withserial) or [Barriers](../../query-language/types/Barrier.md).
 
-When `where` runs on a partitioned source, Deephaven runs filters on partitioning columns first where it can, so their position in the argument list rarely matters. [Filter on partitioning columns](../../../how-to-guides/predicate-pushdown.md#filter-on-partitioning-columns) describes when it cannot, and how Deephaven skips whole partitions. Listing [match filters](../../../how-to-guides/use-filters.md#match-filters) before conditional filters is worthwhile: a match filter that Deephaven evaluates directly does not compile or call a formula, and each later filter evaluates only the rows that earlier filters keep.
+When `where` runs on a partitioned source, Deephaven runs filters on partitioning columns first where it can, so their position in the argument list rarely matters. [Filter on partitioning columns](../../../how-to-guides/predicate-pushdown.md#filter-on-partitioning-columns) describes when it cannot, and how Deephaven skips whole partitions. Listing [match filters](../../../how-to-guides/use-filters.md#match-filters) before conditional formula filters is worthwhile: match filters are usually cheaper, and they leave fewer rows for the formulas to test.
 
 ## Run a filter serially
 
@@ -148,3 +148,4 @@ Mark a filter serial with [`withSerial`](../../query-language/types/Filter.md#wi
 - [not equals (`!=`)](../../query-language/match-filters/not-equals.md)
 - [`not in`](../../query-language/match-filters/not-in.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#where(java.lang.String...))
+- [`FilterOr` Javadoc](/core/javadoc/io/deephaven/api/filter/FilterOr.html)

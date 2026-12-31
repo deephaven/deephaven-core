@@ -2,14 +2,14 @@
 title: rollup
 ---
 
-The Deephaven `rollup` method creates a [rollup table](../../../how-to-guides/rollup-table.md) from a source table with zero or more [aggregations](../group-and-aggregate/aggBy.md) and zero or more grouping columns to create a hierarchy.
+The Deephaven `rollup` method creates a [rollup table](../../../how-to-guides/rollup-table.md) from a source table with zero or more [aggregations](../group-and-aggregate/aggBy.md) and zero or more grouping columns to create a hierarchy. The top of the hierarchy is a single root row that aggregates the whole table. Each level below it groups by one more of the grouping columns, in the order given. The grouping columns that a level does not use are null.
 
 ## Syntax
 
 ```python syntax
 result = source.rollup(
-    aggs: list[Aggregation],
-    by: list[str] | None = None,
+    aggs: Aggregation | Sequence[Aggregation],
+    by: str | Sequence[str] | None = None,
     include_constituents: bool = False,
 ) -> RollupTable
 ```
@@ -17,9 +17,9 @@ result = source.rollup(
 ## Parameters
 
 <ParamTable>
-<Param name="aggs" type="list[Aggregation]">
+<Param name="aggs" type="Aggregation | Sequence[Aggregation]">
 
-A list of aggregations. If `None` or empty, the rollup builds the hierarchy without computing any aggregated values.
+One or more aggregations. If the sequence is empty, the rollup builds the hierarchy without computing any aggregated values.
 
 The following aggregations are supported:
 
@@ -47,14 +47,14 @@ The following aggregations are supported:
 A rollup of a [blink table](../../../conceptual/table-types.md#specialization-3-blink) does not support `first`, `last`, `sorted_first`, `sorted_last`, `group`, or `formula`.
 
 </Param>
-<Param name="by" optional type="list[str] | None">
+<Param name="by" optional type="str | Sequence[str] | None">
 
-Zero or more column names to group on and create a hierarchy from. If `None`, no hierarchy is created.
+Zero or more column names to group on and create a hierarchy from. If `None`, the rollup aggregates all rows into a single root node.
 
 </Param>
 <Param name="include_constituents" optional type="bool">
 
-Whether or not to include constituent rows at the leaf level. Default is `False`. A [blink table](../../../conceptual/table-types.md#specialization-3-blink) source does not support `include_constituents=True`.
+Whether to include constituent rows, one level below the lowest aggregated rows. Constituent rows are the source table rows that each of those aggregated rows summarizes. Default is `False`. A [blink table](../../../conceptual/table-types.md#specialization-3-blink) source does not support `include_constituents=True`.
 
 </Param>
 </ParamTable>
@@ -63,7 +63,7 @@ Whether or not to include constituent rows at the leaf level. Default is `False`
 
 ### Instance
 
-- [`with_filters(filters)`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable.with_filters) - Create a new rollup table that applies a set of filters. If every filter uses only group-by columns, Deephaven filters the lowest aggregated level and reaggregates. Otherwise, it applies the filters to the source table and rebuilds the rollup. Filters may use group-by and constituent columns but may not use columns that are inputs to an aggregation, and may not use [row variables](../../query-language/variables/special-variables.md) (`i`, `ii`, `k`) or [column arrays](../../../conceptual/arrays-vs-vectors.md). To filter on either one, filter the source table before the rollup.
+- [`with_filters(filters)`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable.with_filters) - Create a new rollup table that applies a set of filters. The aggregated values at every level reflect only the rows that pass the filters. Filters may use any source table column that is not an input to an aggregation, and may not use [row variables](../../query-language/variables/special-variables.md) (`i`, `ii`, `k`) or [column arrays](../../../conceptual/arrays-vs-vectors.md). To filter on either one, filter the source table before the rollup.
 - `with_update_view(formulas)` - Create a new rollup table with additional columns, computed by [`update_view`](../select/update-view.md), at the aggregated node level.
 - `node_operation_recorder(node_type)` - Get a [`recorder`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupNodeOperationsRecorder) for per-node operations to apply during snapshots of the requested [`NodeType`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.NodeType).
 - `with_node_operations(recorders)` - Create a new rollup table that applies the [`recorded`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupNodeOperationsRecorder) operations to nodes when gathering snapshots.
@@ -76,7 +76,7 @@ Whether or not to include constituent rows at the leaf level. Default is `False`
 
 ## Returns
 
-A rollup table.
+A [`RollupTable`](/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable).
 
 ## Examples
 
@@ -97,7 +97,7 @@ insurance_rollup = insurance.rollup(
 )
 ```
 
-Similar to the previous example, this example creates a rollup table from a source table of insurance expense data and then filters it with [`with_filters`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable.with_filters). The filter uses only the group-by column `age`, so Deephaven applies it to the lowest aggregated level and reaggregates. A filter can use group-by and constituent columns, but not columns that are inputs to an aggregation, and not [row variables](../../query-language/variables/special-variables.md) or [column arrays](../../../conceptual/arrays-vs-vectors.md).
+Similar to the previous example, this example creates a rollup table from a source table of insurance expense data and then filters it with [`with_filters`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable.with_filters). The filter keeps only the rows where `age` is greater than 30, so the averages at every level cover only those rows. A filter can use any source table column that is not an input to an aggregation, but not [row variables](../../query-language/variables/special-variables.md) or [column arrays](../../../conceptual/arrays-vs-vectors.md).
 
 ```python order=insurance,insurance_rollup
 from deephaven import read_csv, agg
@@ -174,7 +174,7 @@ The sum for the root row reads every row of the source table. The engine reports
 
 ### Formula reaggregation
 
-Formula reaggregation limits the size of input vectors while the engine evaluates changes to a rollup. The formula must apply at every level of the rollup and return the same type at each level.
+With formula reaggregation (`reaggregating=True`), each level above the lowest computes the formula from the results of the level below it, not from the source rows. This limits the size of the input vectors. The formula must apply at every level of the rollup and return the same type at each level.
 
 > [!WARNING]
 > On a ticking table, a rollup with a reaggregating formula and at least one group-by column fails when an existing group changes. Use reaggregating formulas only on static tables.
@@ -192,7 +192,7 @@ source = new_table(
         int_col("Value", [10, 10, 10, 20, 20, 30, 30]),
     ]
 )
-reaggregated_sum = source.update_view(formulas=["Sum=Value"]).rollup(
+reaggregated_sum = source.update_view(formulas=["Sum = Value"]).rollup(
     aggs=[agg.formula(formula="Sum = sum(Sum)", reaggregating=True)], by=["Key"]
 )
 ```
@@ -409,4 +409,4 @@ capped_sum = source.rollup(
 - [`time_table`](./timeTable.md)
 - [`tree`](./tree.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.rollup)
-- [Javadoc](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html)
+- [`RollupTable` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable)

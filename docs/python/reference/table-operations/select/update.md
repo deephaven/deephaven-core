@@ -9,12 +9,12 @@ When using `update`, the new columns are evaluated and [stored in memory](../../
 > [!NOTE]
 > `update` accepts [formula strings](../../../how-to-guides/formulas.md) and [`Selectable`](../../query-language/types/Selectable.md) objects. [`update_view`](./update-view.md) and [`lazy_update`](./lazy-update.md) accept only formula strings.
 >
-> `update` fits best when:
+> `update` fits best when some or all of these conditions apply:
 >
-> 1. all the source columns are desired in the result,
-> 2. the formula is expensive to evaluate,
-> 3. cells are accessed many times, and/or
-> 4. a large amount of memory is available.
+> 1. All the source columns are desired in the result.
+> 2. The formula is expensive to evaluate.
+> 3. Cells are accessed many times.
+> 4. A large amount of memory is available.
 >
 > [`select`](./select.md), [`view`](./view.md), [`update_view`](./update-view.md), and [`lazy_update`](./lazy-update.md) differ from `update` in memory and computation costs.
 
@@ -87,7 +87,7 @@ For more information, see [Parallelization](../../../conceptual/query-engine/par
 - [Choose the right selection method for your query](../../../how-to-guides/use-select-view-update.md#choose-the-right-column-selection-method)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
 - [Formulas](../../../how-to-guides/formulas.md)
-- [How to select, view, and update data](../../../how-to-guides/use-select-view-update.md)
+- [Select and create columns](../../../how-to-guides/use-select-view-update.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Selectable](../../query-language/types/Selectable.md)
 - [with_serial](../../query-language/types/Selectable.md#with_serial)

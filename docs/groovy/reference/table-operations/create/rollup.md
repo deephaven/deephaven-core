@@ -2,15 +2,17 @@
 title: rollup
 ---
 
-The Deephaven `rollup` method creates a [rollup table](../../../how-to-guides/rollup-table.md) from a source table given zero or more [aggregations](../group-and-aggregate/aggBy.md) and zero or more grouping columns to create a hierarchy from.
+The Deephaven `rollup` method creates a [rollup table](../../../how-to-guides/rollup-table.md) from a source table given zero or more [aggregations](../group-and-aggregate/aggBy.md) and zero or more grouping columns to create a hierarchy. The top of the hierarchy is a single root row that aggregates the whole table. Each level below it groups by one more of the grouping columns, in the order given. The grouping columns that a level does not use are null.
 
 ## Syntax
 
-```
+```groovy syntax
 source.rollup(aggregations)
 source.rollup(aggregations, includeConstituents)
 source.rollup(aggregations, groupByColumns...)
 source.rollup(aggregations, includeConstituents, groupByColumns...)
+source.rollup(aggregations, groupByColumns)
+source.rollup(aggregations, includeConstituents, groupByColumns)
 ```
 
 ## Parameters
@@ -48,12 +50,17 @@ A rollup of a [blink table](../../../conceptual/table-types.md#specialization-3-
 </Param>
 <Param name="includeConstituents" optional type="boolean">
 
-Whether or not to include constituent rows at the leaf level. The default value is `false`. A [blink table](../../../conceptual/table-types.md#specialization-3-blink) source does not support `true`.
+Whether to include constituent rows, one level below the lowest aggregated rows. Constituent rows are the source table rows that each of those aggregated rows summarizes. The default value is `false`. A [blink table](../../../conceptual/table-types.md#specialization-3-blink) source does not support `true`.
 
 </Param>
-<Param name="groupByColumns" type="String...">
+<Param name="groupByColumns" type="String..." optional>
 
 Zero or more columns to group on and create a hierarchy from. With none, the rollup aggregates all rows into a single root node.
+
+</Param>
+<Param name="groupByColumns" type="Collection<? extends ColumnName>" optional>
+
+The same columns, as a collection of [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) objects.
 
 </Param>
 </ParamTable>
@@ -64,18 +71,19 @@ Zero or more columns to group on and create a hierarchy from. With none, the rol
 
 - `getAggregations` - Get the aggregations performed in the `rollup` operation.
 - `getGroupByColumns` - Get the `groupByColumns` used for the `rollup` operation.
-- `getLeafNodeType` - Get the [`NodeType`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.NodeType.html) at the leaf level.
+- `getLeafNodeType` - Get the [`NodeType`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.NodeType.html) at the lowest level of the rollup.
 - `getNodeDefinition(nodeType)` - Get the [`TableDefinition`](/core/javadoc/io/deephaven/engine/table/TableDefinition.html) that should be exposed to node table consumers.
 - `includesConstituents` - Returns a boolean indicating whether or not the constituent rows at the lowest level are included.
 - `makeNodeOperationsRecorder(nodeType)` - Get a [`recorder`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.NodeOperationsRecorder.html) for per-node operations to apply during snapshots of the requested [`NodeType`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.NodeType.html).
+- `rebase(newSource)` - Create a new rollup table over `newSource` with the same aggregations, grouping columns, constituent setting, and node operations. `newSource` must have the same table definition as the original source.
 - `translateAggregatedNodeOperationsForConstituentNodes(aggregatedNodeOperationsToTranslate)` - Translate node operations for aggregated nodes to the closest equivalent for a constituent node.
-- [`withFilter(filter)`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html#withFilter(io.deephaven.api.filter.Filter)) - Create a new rollup table that applies a filter to the Group By or Constituent columns of the rollup table. If every filter uses only group-by columns, Deephaven filters the lowest aggregated level and reaggregates. Otherwise, it applies the filters to the source table and rebuilds the rollup. Filters may use group-by and constituent columns but may not use columns that are inputs to an aggregation, and may not use [row variables](../../query-language/variables/special-variables.md) (`i`, `ii`, `k`) or [column arrays](../../../conceptual/arrays-vs-vectors.md). To filter on either one, filter the source table before the rollup.
+- [`withFilter(filter)`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html#withFilter(io.deephaven.api.filter.Filter)) - Create a new rollup table by applying a filter to the current one. The aggregated values at every level reflect only the rows that pass the filters. Filters may use any source table column that is not an input to an aggregation, and may not use [row variables](../../query-language/variables/special-variables.md) (`i`, `ii`, `k`) or [column arrays](../../../conceptual/arrays-vs-vectors.md). To filter on either one, filter the source table before the rollup.
 - `withNodeOperations(nodeOperations...)` - Create a new rollup table that applies the [`recorded`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.NodeOperationsRecorder.html) operations to nodes when gathering snapshots.
 - `withUpdateView(columns...)` - Create a new rollup table with additional columns, computed by [`updateView`](../select/update-view.md), at the aggregated node level.
 
 ## Returns
 
-A rollup table.
+A [`RollupTable`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html).
 
 ## Examples
 
@@ -93,7 +101,7 @@ aggList = [Aggregation.of(AggSpec.avg(), "bmi", "expenses")]
 insuranceRollup = insurance.rollup(aggList, false, "region", "age")
 ```
 
-Similar to the previous example, this example creates a rollup table from a source table of insurance expense data and then filters it with [`withFilter`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html#withFilter(io.deephaven.api.filter.Filter)). The filter uses only the group-by column `age`, so Deephaven applies it to the lowest aggregated level and reaggregates. A filter can use group-by and constituent columns, but not columns that are inputs to an aggregation, and not [row variables](../../query-language/variables/special-variables.md) or [column arrays](../../../conceptual/arrays-vs-vectors.md). `withFilter` takes a single `Filter`, so `Filter.and` combines the filters from `Filter.from`.
+Similar to the previous example, this example creates a rollup table from a source table of insurance expense data and then filters it with [`withFilter`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html#withFilter(io.deephaven.api.filter.Filter)). The filter keeps only the rows where `age` is greater than 30, so the averages at every level cover only those rows. A filter can use any source table column that is not an input to an aggregation, but not [row variables](../../query-language/variables/special-variables.md) or [column arrays](../../../conceptual/arrays-vs-vectors.md). `withFilter` takes a single `Filter`, so `Filter.and` combines the filters from `Filter.from`.
 
 ```groovy order=insurance,insuranceRollup
 import static io.deephaven.csv.CsvTools.readCsv
@@ -145,7 +153,7 @@ The sum for the root row reads every row of the source table. The engine reports
 
 ### Formula reaggregation
 
-Formula reaggregation limits the size of input vectors while the engine evaluates changes to a rollup. The formula must apply at every level of the rollup and return the same type at each level.
+With formula reaggregation ([`asReaggregating`](/core/javadoc/io/deephaven/api/agg/Formula.html#asReaggregating())), each level above the lowest computes the formula from the results of the level below it, not from the source rows. This limits the size of the input vectors. The formula must apply at every level of the rollup and return the same type at each level.
 
 > [!WARNING]
 > On a ticking table, a rollup with a reaggregating formula and at least one group-by column fails when an existing group changes. Use reaggregating formulas only on static tables.
@@ -154,7 +162,8 @@ Formula reaggregation limits the size of input vectors while the engine evaluate
 source = newTable(
         stringCol("Key", "Alpha", "Alpha", "Alpha", "Bravo", "Bravo", "Charlie", "Charlie"),
         intCol("Value", 10, 10, 10, 20, 20, 30, 30))
-reaggregatedSum = source.updateView("Sum=Value").rollup(List.of(AggFormula("Sum = sum(Sum)").asReaggregating()), "Key")
+aggs = [AggFormula("Sum = sum(Sum)").asReaggregating()]
+reaggregatedSum = source.updateView("Sum = Value").rollup(aggs, "Key")
 ```
 
 `reaggregatedSum` and `simpleSum` produce the same results but operate differently. `simpleSum` reads the source table twice: first to calculate individual sums and then to compute the overall total. In contrast, `reaggregatedSum` reads the source table only once to gather the individual sums and then uses those intermediate sums to get the total.
@@ -194,7 +203,8 @@ source = newTable(
         stringCol("Key", "Alpha", "Alpha", "Alpha", "Bravo", "Charlie", "Charlie", "Charlie"),
         stringCol("Key2", "Apple", "Banana", "Banana", "Coconut", "Coconut", "Coconut", "Dragonfruit"),
         intCol("Value", 10, 20, 15, 20, 15, 30, 35))
-depthAndKeys = source.rollup(List.of(AggFormula("Depth = __FORMULA_DEPTH__"), AggFormula("Keys = __FORMULA_KEYS__")), "Key", "Key2")
+aggs = [AggFormula("Depth = __FORMULA_DEPTH__"), AggFormula("Keys = __FORMULA_KEYS__")]
+depthAndKeys = source.rollup(aggs, "Key", "Key2")
 ```
 
 At the root, `Depth` is 0 and `Keys` is empty. At each node for a `Key` value, `Depth` is 1 and `Keys` is `["Key"]`. At each node for a `Key2` value within a `Key`, `Depth` is 2 and `Keys` is `["Key", "Key2"]`.
@@ -205,7 +215,8 @@ These variables can implement distinct aggregations at each level of the rollup.
 source = newTable(
         stringCol("Key", "Alpha", "Alpha", "Alpha", "Bravo", "Bravo", "Charlie", "Charlie"),
         intCol("Value", 10, 10, 10, 20, 20, 30, 30))
-firstThenSum = source.rollup(List.of(AggFormula("Value = __FORMULA_DEPTH__ == 0 ? sum(Value) : first(Value)")), "Key")
+aggs = [AggFormula("Value = __FORMULA_DEPTH__ == 0 ? sum(Value) : first(Value)")]
+firstThenSum = source.rollup(aggs, "Key")
 ```
 
 In this case, for each value of `Key`, the aggregation returns the first value. For the root level, the aggregation returns the sum of all values. A reaggregating formula adds further semantics. For example, rather than summing all of the values, the formula can sum the values from the prior level:
@@ -214,7 +225,8 @@ In this case, for each value of `Key`, the aggregation returns the first value. 
 source = newTable(
         stringCol("Key", "Alpha", "Alpha", "Alpha", "Bravo", "Bravo", "Charlie", "Charlie"),
         intCol("Value", 10, 10, 10, 20, 20, 30, 30))
-firstThenSum = source.rollup(List.of(AggFormula("Value = __FORMULA_DEPTH__ == 0 ? sum(Value) : first(Value)").asReaggregating()), "Key")
+aggs = [AggFormula("Value = __FORMULA_DEPTH__ == 0 ? sum(Value) : first(Value)").asReaggregating()]
+firstThenSum = source.rollup(aggs, "Key")
 ```
 
 Another example of reaggregation is a capped sum, in which the sums below the root level are capped at 40:
@@ -223,7 +235,8 @@ Another example of reaggregation is a capped sum, in which the sums below the ro
 source = newTable(
         stringCol("Key", "Alpha", "Alpha", "Alpha", "Bravo", "Bravo", "Charlie", "Charlie"),
         intCol("Value", 10, 20, 15, 20, 15, 25, 35))
-cappedSum = source.rollup(List.of(AggFormula("Value = __FORMULA_DEPTH__ == 0 ? sum(Value) : min(sum(Value), 40)").asReaggregating()), "Key")
+aggs = [AggFormula("Value = __FORMULA_DEPTH__ == 0 ? sum(Value) : min(sum(Value), 40)").asReaggregating()]
+cappedSum = source.rollup(aggs, "Key")
 ```
 
 Alpha sums to 45 and is capped at 40, Bravo sums to 35, Charlie sums to 60 and is capped at 40, and the root row sums the three capped values: 115.
@@ -235,7 +248,8 @@ source = newTable(
         stringCol("Key", "Alpha", "Alpha", "Alpha", "Bravo", "Charlie", "Charlie", "Charlie"),
         stringCol("Key2", "Apple", "Banana", "Banana", "Coconut", "Coconut", "Coconut", "Dragonfruit"),
         intCol("Value", 10, 20, 15, 20, 15, 30, 35))
-cappedSum = source.rollup(List.of(AggFormula("Value = __FORMULA_KEYS__.get(__FORMULA_KEYS__.size() - 1) == `Key` ?  min(sum(Value), 40) : sum(Value)").asReaggregating()), "Key", "Key2")
+aggs = [AggFormula("Value = __FORMULA_KEYS__.get(__FORMULA_KEYS__.size() - 1) == `Key` ?  min(sum(Value), 40) : sum(Value)").asReaggregating()]
+cappedSum = source.rollup(aggs, "Key", "Key2")
 ```
 
 ## Related documentation
@@ -253,4 +267,6 @@ cappedSum = source.rollup(List.of(AggFormula("Value = __FORMULA_KEYS__.get(__FOR
 - [`join`](../join/join.md)
 - [`timeTable`](./timeTable.md)
 - [`tree`](./tree.md)
-- [Javadoc](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html)
+- [`Formula.asReaggregating` Javadoc](/core/javadoc/io/deephaven/api/agg/Formula.html#asReaggregating())
+- [`ColumnName` Javadoc](/core/javadoc/io/deephaven/api/ColumnName.html)
+- [`RollupTable` Javadoc](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html)
