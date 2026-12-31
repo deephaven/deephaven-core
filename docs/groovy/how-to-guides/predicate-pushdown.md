@@ -163,7 +163,7 @@ result = source.where("Test1 > 90")
 
 When storing string data, Deephaven and other engines may create a dictionary encoding for the column where a dictionary of unique values is stored separately from the column data. The column data contains references (e.g., integer indices) to the dictionary entries instead of the actual string values. This can significantly reduce storage space and improve performance for columns with many repeated values.
 
-Dictionary encoding also allows for efficient filtering on these columns, as the engine can check the unique dictionary values against the filter to determine matches without scanning the entire column. If matches are found, the engine will note which integer indices in the column data correspond to the matching dictionary values and filter the data much more efficiently than loading each string value and applying the filter. If a dictionary has no matching values, the engine can skip the rows that use it without scanning them.
+Dictionary encoding also allows for efficient filtering on these columns, as the engine can check the unique dictionary values against the filter to determine matches without scanning the entire column. If matches are found, the engine will note which integer indices in the column data correspond to the matching dictionary values and filter the data much more efficiently than loading each string value and applying the filter. If a dictionary has no matching values, the engine can often skip the rows that use it without scanning them.
 
 Nearly all single-column filters can be optimized using the dictionary encoding.
 

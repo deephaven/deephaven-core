@@ -2,7 +2,7 @@
 title: rollup
 ---
 
-The Deephaven `rollup` method creates a [rollup table](../../../how-to-guides/rollup-table.md) from a source table with zero or more [aggregations](../group-and-aggregate/aggBy.md) and zero or more grouping columns to create a hierarchy. The top of the hierarchy is a single root row that aggregates the whole table. Each level below it groups by one more of the grouping columns, in the order given. The grouping columns that a level does not use are null.
+The Deephaven `rollup` method creates a [rollup table](../../../how-to-guides/rollup-table.md) from a source table with zero or more [aggregations](../group-and-aggregate/aggBy.md) and zero or more grouping columns to create a hierarchy. When the source table has rows, the top of the hierarchy is a single root row that aggregates the whole table. Each level below it groups by one more of the grouping columns, in the order given. The grouping columns that a level does not use are null.
 
 ## Syntax
 
