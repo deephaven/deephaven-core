@@ -2,18 +2,31 @@
 title: Why are my table operations producing incorrect results?
 ---
 
-<em>My query uses table operations that produce incorrect results. What's going on?</em>
+_My query uses table operations that produce incorrect results. What's going on?_
 
-<p></p>
+The most common reason is a non-deterministic formula, such as one that returns a random number or the current time, in a formula column.
 
-The most common reason for "incorrect" calculations in tables is due to the use of formula columns in non-determinstic operations. The table operations [`view`](../table-operations/select/view.md) and [`update_view`](../table-operations/select/update-view.md) create a formula column, rather than an in-memory column. A formula column stores the _formula_ used to calculate the values in it rather than the results themselves. The calculation is performed on demand whenever its needed. Thus, if a formula column is used in a downstream operation that is non-deterministic, the results are undefined. For instance, this will produce undefined results:
+[`view`](../table-operations/select/view.md) and [`update_view`](../table-operations/select/update-view.md) create formula columns. A formula column stores its formula rather than its results, and Deephaven runs the formula each time something reads a value. If the formula is non-deterministic, two reads of the same cell can return different values.
 
-```python should-fail
+In the following example, `Difference` should always be `1`. It isn't, because each read of `X` generates a new random number:
+
+```python order=result
 from deephaven import empty_table
 
-t = empty_table(10).update_view(["X = randomInt(0, 10)"])
-t2 = t.update(["Y = X + 1"])
+source = empty_table(10).update_view("X = randomInt(0, 10)")
+result = source.update(["Y = X + 1", "Difference = Y - X"])
 ```
+
+To fix this, create the column with [`update`](../table-operations/select/update.md) or [`select`](../table-operations/select/select.md). They calculate each value once and store it in memory, so every later read returns the same value:
+
+```python order=result
+from deephaven import empty_table
+
+source = empty_table(10).update("X = randomInt(0, 10)")
+result = source.update(["Y = X + 1", "Difference = Y - X"])
+```
+
+For help choosing between these operations, see [Store new columns in memory or calculate them on demand](../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand).
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help!

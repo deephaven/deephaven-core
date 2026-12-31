@@ -4,7 +4,9 @@ title: Why do my ticking tables stall on WSL 2?
 
 _I'm running Deephaven on WSL 2. My [ticking tables](../../conceptual/table-types.md) seem to stop ticking at random, and I sometimes see warnings like `System clock's jumped back by ~13 sec` from my IDE or `Time jumped backwards, rotating` in `journalctl`. What's going on?_
 
-This is a structural quirk of how WSL 2 keeps time, not anything wrong with Deephaven or your distro. WSL 2 runs every distro inside a single Microsoft-supplied kernel that pushes a Windows-host time sample into the guest every five seconds via Hyper-V TimeSync. At the same time, the guest's own NTP daemon (`systemd-timesyncd` on Ubuntu 24.04 and earlier, `chrony` on 25.10+) disciplines the clock toward public NTP servers. The Windows host's `w32time` service polls `time.windows.com` once a week by default and is often off by several seconds. When the two authorities disagree, they take turns stepping the guest's wall clock and it yo-yos by 10–20 seconds. Anything that depends on a monotonically advancing clock — Deephaven's [update graph](../../conceptual/dag.md), TLS, `apt`'s freshness checks, log timestamps — misbehaves.
+This is a structural quirk of how WSL 2 keeps time, not anything wrong with Deephaven or your distro. WSL 2 runs every distro inside a single Microsoft-supplied kernel that pushes a Windows-host time sample into the guest every five seconds via Hyper-V TimeSync. At the same time, the guest's own NTP daemon (`systemd-timesyncd` on Ubuntu 24.04 and earlier) disciplines the clock toward public NTP servers. The Windows host's `w32time` service polls `time.windows.com` once a week by default and is often off by several seconds. When the two authorities disagree, they take turns stepping the guest's wall clock and it yo-yos by 10–20 seconds. Anything that depends on a monotonically advancing clock — Deephaven's [update graph](../../conceptual/dag.md), TLS, `apt`'s freshness checks, log timestamps — misbehaves.
+
+Ubuntu 25.10 and later use `chrony` instead, which [doesn't change the clock inside WSL](https://documentation.ubuntu.com/wsl/latest/explanation/time-sync/) unless you configure it to. If you haven't, Option 1 has nothing to turn off, so use Option 2.
 
 You can stop the fight in either of two ways. Pick one.
 
@@ -33,7 +35,7 @@ w32tm /resync /rediscover
 
 The `MaxAllowedPhaseOffset = 0` line tells `w32time` to **step** the clock immediately on any offset rather than **slew** it gradually. The default of 1 second sounds reasonable, but `w32time`'s default slew rate is so slow that the local oscillator's natural drift (~10 ppm) competes with it — you can end up in a stable state where `w32time` reports "successfully synced" while the clock sits 700 ms off NIST indefinitely. Setting `MaxAllowedPhaseOffset = 0` ("always step, never slew") is what you want for a workstation. It does not cause the clock to whipsaw on noisy samples: `w32time` rejects obviously-bad samples via separate spike detection (`LargePhaseOffset`, default 5 s, and `HoldPeriod`) before they reach the step logic.
 
-The `Set-Service ... -StartupType Automatic` line is required. By default `w32time` only runs for a few seconds per week (triggered by a scheduled task), so `SpecialPollInterval` has no effect unless the service stays running. The `Set-ItemProperty` calls must be run from an elevated shell, or they silently write to a per-user registry view and the change has no effect.
+The `Set-Service ... -StartupType Automatic` line is required. By default `w32time` only runs for a few seconds per week (triggered by a scheduled task), so `SpecialPollInterval` has no effect unless the service stays running. The `Set-ItemProperty` calls fail with a registry access error if the shell isn't elevated.
 
 ## Verify the fix
 
@@ -63,7 +65,7 @@ w32tm /query /configuration  # Effective settings
 w32tm /query /peers          # Per-peer reachability
 ```
 
-In `/status`, you want `Stratum: 2` (one hop from atomic), a recent `Last Successful Sync Time`, and a `Source` matching one of your configured servers — not `Local CMOS Clock` or `Free-running System Clock`.
+In `/status`, you want a low `Stratum` (one more than your source's, so `2` for `time.nist.gov`), a recent `Last Successful Sync Time`, and a `Source` matching one of your configured servers — not `Local CMOS Clock` or `Free-running System Clock`.
 
 In `/configuration`, check the `NtpClient` section for `SpecialPollInterval: 3600` and the `NtpServer:` line listing all three peers with `,0x9`.
 
@@ -72,7 +74,7 @@ Inside WSL 2:
 ```bash
 timedatectl
 date                                  # eyeball comparison to Windows
-journalctl -k | grep -i "time jumped"
+journalctl | grep -i "time jumped"
 ```
 
 If you chose Option 1, `NTP service: inactive` is correct. If you chose Option 2 and left `systemd-timesyncd` running, `NTP service: active` and `System clock synchronized: yes` is what you want. Either way, new `time jumped` log entries should stop accumulating.

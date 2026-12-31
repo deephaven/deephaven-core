@@ -2,26 +2,26 @@
 title: When does Deephaven load data into memory for Parquet reads?
 ---
 
-<em>I know that when Deephaven loads a Parquet file into a table, it doesn't merge the entire file into memory. Is this still true if we merge the loaded data with, say, Kafka streaming data? What effect does performing an aggregation like `last_by` on the merged table have on memory use?</em>
+_I know that when Deephaven loads a Parquet file into a table, it doesn't read the entire file into memory. Is this still true if we merge the loaded data with, say, Kafka streaming data? What effect does performing an aggregation like `last_by` on the merged table have on memory use?_
 
-<p></p>
+Yes, it's still true. Deephaven reads Parquet data only when an operation needs it, including when you merge, join, or aggregate the table.
 
-When working with columnar sources like Parquet, Deephaven only reads the data it needs to. This is still true when merging, joining, or aggregating.
+Deephaven reads a Parquet table in phases:
 
-In the process of reading Parquet files, Deephaven undergoes several distinct phases:
+1. **Discovery and schema inference**: Deephaven finds the Parquet files based on the layout of the data. If you don't supply a table definition, it infers one from a single file's schema.
+2. **Partitioning column filtering**: If the layout has partitioning columns, a [`where`](../table-operations/filter/where.md) filter on those columns rules out whole files.
+3. **Metadata reads**: Deephaven reads metadata to find out how rows are distributed across files and row groups. The metadata comes from the `_metadata` and `_common_metadata` files or from the footers of the remaining Parquet files.
+4. **Column data reads**: When something accesses a column, Deephaven reads the data pages that contain the required rows. When a read needs only a few scattered rows of a page, Deephaven may decode and cache just those rows' values. Otherwise, it decodes and caches the whole page. The cache releases data when the heap runs low on space. See [Parquet reads](../../how-to-guides/configuration/configuration-properties.md#parquet-reads) for when this applies and the properties that tune it.
 
-1. _Discovery and Schema Inference_: Deephaven initially identifies Parquet files based on the data's layout and infers a `TableDefinition` from a single file's schema if the user does not explicitly supply one.
-2. _Partitioning Column Filtering_: If applicable to the layout, Deephaven optimizes file selection by pruning files based on filters applied to partitioning columns, e.g. via `where` table operations.
-3. _Metadata Consumption_: Deephaven consumes metadata (i.e. `metadata` and `common_metadata` files, or the footers of all Parquet files in the filtered set) to determine the distribution of rows across files and row groups to apply table operations that consume data or row count.
-4. _Column Data Retrieval_: Accessing specific columns triggers Deephaven to read the corresponding data pages containing the required rows. When a read needs only a few scattered rows of a page, Deephaven may decode and cache just those rows' values; otherwise it decodes and caches the whole page. The cached data is held in memory within a heap-usage-sensitive cache. See [Parquet reads](../../how-to-guides/configuration/configuration-properties.md#parquet-reads) for when this applies and the properties that tune it.
+For example, suppose you filter a Parquet table on its partitioning columns and on other columns, merge it with a Kafka table, and aggregate the result:
 
-To illustrate these phases in action, consider a scenario involving filtering on partitioning columns, merging with another table, and performing an aggregation:
+- The filters on partitioning columns rule out files.
+- Deephaven reads the metadata of the remaining files.
+- The other filters read the columns they use. [Predicate pushdown](../../how-to-guides/predicate-pushdown.md) can skip files and row groups that can't contain a match.
+- The [`merge`](../table-operations/merge/merge.md) reads no column data.
+- The aggregation reads the columns it needs, for the rows that passed the filters.
 
-- Deephaven initially prunes files based on partitioning column filters.
-- Subsequently, it reads footer metadata for the remaining files.
-- It then proceeds to read and cache the columns accessed by the remaining filters in the unpruned files.
-- During the merge operation, no data is read.
-- Finally, Deephaven reads all pages containing rows not filtered out in the previous step for the columns involved in the aggregation. For instance, if aggregating by columns "A" and "B" while computing max("C") and last("D"), only columns "A", "B", and "C" are read. Under certain circumstances, such as in ticking append-only or blink tables, column "D" may also be read, but only for the actual "last" row in each bucket.
+The columns that an aggregation needs depend on the aggregation. Suppose you group by columns `A` and `B`, and compute the maximum of `C` and the last value of `D`. Deephaven reads `A`, `B`, and `C`. It doesn't read `D` to compute the result, because it only tracks which row is last in each group. It reads `D` when something accesses that column of the result, and then only for the last row in each group. `last_by` works the same way: it reads the grouping columns, and reads the other columns only for the rows in the result.
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help!
