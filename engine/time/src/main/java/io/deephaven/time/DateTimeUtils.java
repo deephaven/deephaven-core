@@ -244,52 +244,31 @@ public class DateTimeUtils {
          * @param message the error message
          * @param cause the cause of the overflow
          */
-        @SuppressWarnings("unused")
         private DateTimeOverflowException(@NotNull final String message, @NotNull final Throwable cause) {
             super(message, cause);
         }
     }
 
-    // + can only result in overflow if both positive or both negative
-    @SuppressWarnings("SameParameterValue")
-    private static long checkOverflowPlus(final long l1, final long l2, final boolean minusOperation) {
-        if (l1 > 0 && l2 > 0 && Long.MAX_VALUE - l1 < l2) {
-            final String message = minusOperation
-                    ? "Subtracting " + -l2 + " nanos from " + l1 + " would overflow"
-                    : "Adding " + l2 + " nanos to " + l1 + " would overflow";
-            throw new DateTimeOverflowException(message);
+    private static long safeSubtractNanos(final long nanos1, final long nanos2) {
+        try {
+            return Math.subtractExact(nanos1, nanos2);
+        } catch (ArithmeticException ex) {
+            throw new DateTimeOverflowException("Subtracting " + nanos2 + " nanos from " + nanos1 + " would overflow",
+                    ex);
         }
-
-        if (l1 < 0 && l2 < 0) {
-            return checkUnderflowMinus(l1, -l2, false);
-        }
-
-        return l1 + l2;
-    }
-
-    // - can only result in overflow if one is positive and one is negative
-    private static long checkUnderflowMinus(final long l1, final long l2, final boolean minusOperation) {
-        if (l1 < 0 && l2 > 0 && Long.MIN_VALUE + l2 > -l1) {
-            final String message = minusOperation
-                    ? "Subtracting " + l2 + " nanos from " + l1 + " would underflow"
-                    : "Adding " + -l2 + " nanos to " + l1 + " would underflow";
-            throw new DateTimeOverflowException(message);
-        }
-
-        if (l1 > 0 && l2 < 0) {
-            return checkOverflowPlus(l1, -l2, true);
-        }
-
-        return l1 - l2;
     }
 
     private static long safeComputeNanos(final long epochSecond, final long nanoOfSecond) {
-        if (epochSecond >= MAX_CONVERTIBLE_SECONDS) {
+        try {
+            if (epochSecond < 0 && nanoOfSecond > 0) {
+                // The start of the earliest representable second is itself out of range, so count back from its end.
+                return Math.addExact(Math.multiplyExact(epochSecond + 1, SECOND), nanoOfSecond - SECOND);
+            }
+            return Math.addExact(Math.multiplyExact(epochSecond, SECOND), nanoOfSecond);
+        } catch (ArithmeticException ex) {
             throw new DateTimeOverflowException("Numeric overflow detected during conversion of " + epochSecond
-                    + " to nanoseconds");
+                    + " to nanoseconds", ex);
         }
-
-        return epochSecond * 1_000_000_000L + nanoOfSecond;
     }
 
     // endregion
@@ -681,7 +660,10 @@ public class DateTimeUtils {
         if (millis == NULL_LONG) {
             return NULL_LONG;
         }
-        return millis * 1000L;
+        if (Math.abs(millis) > Long.MAX_VALUE / 1_000L) {
+            throw new DateTimeOverflowException("Converting " + millis + " millis to micros would overflow");
+        }
+        return millis * 1_000L;
     }
 
     /**
@@ -696,7 +678,10 @@ public class DateTimeUtils {
         if (seconds == NULL_LONG) {
             return NULL_LONG;
         }
-        return seconds * 1_000_000;
+        if (Math.abs(seconds) > Long.MAX_VALUE / 1_000_000L) {
+            throw new DateTimeOverflowException("Converting " + seconds + " seconds to micros would overflow");
+        }
+        return seconds * 1_000_000L;
     }
 
     /**
@@ -743,7 +728,9 @@ public class DateTimeUtils {
         if (seconds == NULL_LONG) {
             return NULL_LONG;
         }
-
+        if (Math.abs(seconds) > Long.MAX_VALUE / 1_000L) {
+            throw new DateTimeOverflowException("Converting " + seconds + " seconds to millis would overflow");
+        }
         return seconds * 1_000L;
     }
 
@@ -2130,7 +2117,7 @@ public class DateTimeUtils {
             return NULL_LONG;
         }
 
-        return checkUnderflowMinus(epochNanos(instant1), epochNanos(instant2), true);
+        return safeSubtractNanos(epochNanos(instant1), epochNanos(instant2));
     }
 
     /**
@@ -2148,7 +2135,7 @@ public class DateTimeUtils {
             return NULL_LONG;
         }
 
-        return checkUnderflowMinus(epochNanos(dateTime1), epochNanos(dateTime2), true);
+        return safeSubtractNanos(epochNanos(dateTime1), epochNanos(dateTime2));
     }
 
     /**
@@ -2634,7 +2621,7 @@ public class DateTimeUtils {
             return false;
         }
 
-        return dateTime1.isBefore(dateTime2) || dateTime1.equals(dateTime2);
+        return !dateTime1.isAfter(dateTime2);
     }
 
     /**
@@ -2702,7 +2689,7 @@ public class DateTimeUtils {
             return false;
         }
 
-        return dateTime1.isAfter(dateTime2) || dateTime1.equals(dateTime2);
+        return !dateTime1.isBefore(dateTime2);
     }
 
     // endregion
@@ -4640,27 +4627,31 @@ public class DateTimeUtils {
                     throw new RuntimeException("Missing hour value");
                 }
 
-                long rst = Long.parseLong(hourStr) * HOUR;
+                long rst = Math.multiplyExact(Long.parseLong(hourStr), HOUR);
 
                 if (minuteStr == null) {
                     throw new RuntimeException("Missing minute value");
                 }
 
-                rst += Long.parseLong(minuteStr) * MINUTE;
+                rst = Math.addExact(rst, Math.multiplyExact(Long.parseLong(minuteStr), MINUTE));
 
                 if (secondStr != null) {
-                    rst += Long.parseLong(secondStr.substring(1)) * SECOND;
+                    rst = Math.addExact(rst,
+                            Math.multiplyExact(Long.parseLong(secondStr.substring(1)), SECOND));
                 }
 
                 if (nanosStr != null) {
                     final String sn = nanosStr.substring(1) + "0".repeat(10 - nanosStr.length());
-                    rst += Long.parseLong(sn);
+                    rst = Math.addExact(rst, Long.parseLong(sn));
                 }
 
                 return Duration.ofNanos(sign1 * sign2 * rst);
             }
 
             return Duration.parse(s);
+        } catch (ArithmeticException ex) {
+            throw new DateTimeParseException("Cannot parse duration: " + s
+                    + ": a duration in the time format must fit in a long number of nanoseconds (about 292 years)", ex);
         } catch (Exception ex) {
             throw new DateTimeParseException("Cannot parse duration: " + s, ex);
         }
@@ -4913,11 +4904,7 @@ public class DateTimeUtils {
             if (dtzMatcher.matches()) {
                 final String dateString = dtzMatcher.group("date");
                 final String timeZoneString = dtzMatcher.group("timezone");
-                final ZoneId timeZone = parseTimeZoneQuiet(timeZoneString);
-
-                if (timeZone == null) {
-                    throw new RuntimeException("No matching time zone: '" + timeZoneString + "'");
-                }
+                final ZoneId timeZone = parseTimeZone(timeZoneString);
 
                 return LocalDate.parse(dateString, FORMATTER_ISO_LOCAL_DATE).atTime(LocalTime.of(0, 0))
                         .atZone(timeZone);
@@ -4930,11 +4917,7 @@ public class DateTimeUtils {
 
             final String dateTimeString = s.substring(0, spaceIndex);
             final String timeZoneString = s.substring(spaceIndex + 1);
-            final ZoneId timeZone = parseTimeZoneQuiet(timeZoneString);
-
-            if (timeZone == null) {
-                throw new RuntimeException("No matching time zone: " + timeZoneString);
-            }
+            final ZoneId timeZone = parseTimeZone(timeZoneString);
 
             return LocalDateTime.parse(dateTimeString, FORMATTER_ISO_LOCAL_DATE_TIME).atZone(timeZone);
         } catch (Exception ex) {
@@ -5010,8 +4993,12 @@ public class DateTimeUtils {
                 }
             }
 
-            if (TIME_DURATION_PATTERN.matcher(s).matches()) {
-                return parseTimePrecision(s.replace("PT", ""));
+            final Matcher tdMatcher = TIME_DURATION_PATTERN.matcher(s);
+            if (tdMatcher.matches()) {
+                if (tdMatcher.group("nanos") != null) {
+                    return DateGroupId.Fraction.field;
+                }
+                return tdMatcher.group("second") != null ? DateGroupId.Seconds.field : DateGroupId.Minutes.field;
             }
 
             throw new RuntimeException("Time precision does not match expected pattern");
