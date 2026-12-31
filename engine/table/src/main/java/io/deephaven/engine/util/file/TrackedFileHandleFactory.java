@@ -3,15 +3,22 @@
 //
 package io.deephaven.engine.util.file;
 
+import com.sun.management.UnixOperatingSystemMXBean;
 import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.base.verify.Require;
 import io.deephaven.configuration.Configuration;
+import io.deephaven.engine.util.string.StringUtils;
+import io.deephaven.internal.log.LoggerFactory;
+import io.deephaven.io.logger.Logger;
 import io.deephaven.util.thread.NamingThreadFactory;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.OperatingSystemMXBean;
 import java.lang.ref.WeakReference;
 import java.nio.channels.FileChannel;
 import java.nio.file.OpenOption;
@@ -36,15 +43,39 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class TrackedFileHandleFactory implements FileHandleFactory {
 
     private static volatile TrackedFileHandleFactory instance;
+    private static final Logger LOG = LoggerFactory.getLogger(TrackedFileHandleFactory.class);
+
+    private static final String MAX_OPEN_FILES_PROPERTY = "TrackedFileHandleFactory.maxOpenFiles";
+
+    /**
+     * Selects how capacity is determined:
+     * <ul>
+     * <li>unset or empty -- use {@link #MAX_OPEN_FILES_PROPERTY} directly</li>
+     * <li>a percentage within [{@value #MAX_OPEN_FILES_ULIMIT_PERCENT_MIN},
+     * {@value #MAX_OPEN_FILES_ULIMIT_PERCENT_MAX}] (e.g. {@code "70"} for 70%) -- compute capacity as that percentage
+     * of this process's file descriptor ulimit</li>
+     * </ul>
+     */
+    private static final String MAX_OPEN_FILES_ULIMIT_PERCENT_PROPERTY =
+            "TrackedFileHandleFactory.maxOpenFilesUlimitPercent";
+    private static final int MAX_OPEN_FILES_ULIMIT_PERCENT_MIN = 10;
+    private static final int MAX_OPEN_FILES_ULIMIT_PERCENT_MAX = 100;
 
     public static TrackedFileHandleFactory getInstance() {
         if (instance == null) {
             synchronized (TrackedFileHandleFactory.class) {
                 if (instance == null) {
+                    final Configuration config = Configuration.getInstance();
+                    final String ulimitPercentSpec =
+                            config.getStringWithDefault(MAX_OPEN_FILES_ULIMIT_PERCENT_PROPERTY, null);
+                    // Resolve (and validate) capacity before creating the cleanup scheduler's thread, so a bad
+                    // config value doesn't leak a started-but-never-stopped scheduler thread.
+                    final int maxOpenFiles = resolveMaxOpenFiles(ulimitPercentSpec, configuredMaxOpenFiles(),
+                            currentProcessMaxFileDescriptors());
                     instance = new TrackedFileHandleFactory(
                             Executors.newSingleThreadScheduledExecutor(
                                     new NamingThreadFactory(TrackedFileHandleFactory.class, "cleanupScheduler", true)),
-                            Configuration.getInstance().getInteger("TrackedFileHandleFactory.maxOpenFiles")) {
+                            maxOpenFiles) {
 
                         @Override
                         public void shutdown() {
@@ -56,6 +87,111 @@ public class TrackedFileHandleFactory implements FileHandleFactory {
             }
         }
         return instance;
+    }
+
+    /**
+     * Resolves the capacity to use for a ulimit-aware constructor. Logs whichever calculation was used. Although
+     * {@code configuredMaxOpenFiles} and {@code maxFileDescriptorsPerProcess} are always calculated the same way by its
+     * callers, they're separated as parameters for testability.
+     *
+     * @param ulimitPercentSpec Selects how capacity is computed:
+     *        <ul>
+     *        <li>{@code null} or empty -- use {@code configuredMaxOpenFiles} as the capacity directly.</li>
+     *        <li>a percentage within [{@value #MAX_OPEN_FILES_ULIMIT_PERCENT_MIN},
+     *        {@value #MAX_OPEN_FILES_ULIMIT_PERCENT_MAX}] (e.g. {@code "70"} for 70%) -- compute capacity as that
+     *        percentage of {@code maxFileDescriptorsPerProcess}</li>
+     *        </ul>
+     *        In the percentage case, if {@code maxFileDescriptorsPerProcess} is non-positive, capacity falls back to
+     *        {@code configuredMaxOpenFiles}.
+     * @param configuredMaxOpenFiles The capacity to use when {@code ulimitPercentSpec} is null/empty, or as the
+     *        fallback when the ulimit can't be determined -- see {@link #configuredMaxOpenFiles()}.
+     * @param maxFileDescriptorsPerProcess This process's file descriptor ulimit or -1 if the ulimit couldn't be
+     *        determined, used when {@code ulimitPercentSpec} is set
+     * @throws IllegalArgumentException if {@code ulimitPercentSpec} isn't parseable as an integer, or resolves to a
+     *         value outside [{@value #MAX_OPEN_FILES_ULIMIT_PERCENT_MIN}, {@value #MAX_OPEN_FILES_ULIMIT_PERCENT_MAX}]
+     */
+    @VisibleForTesting
+    static int resolveMaxOpenFiles(@Nullable final String ulimitPercentSpec,
+            final int configuredMaxOpenFiles, final long maxFileDescriptorsPerProcess) {
+
+        final String trimmedUlimitSpec = ulimitPercentSpec == null ? null : ulimitPercentSpec.trim();
+
+        // ulimits not being used, go to the directly-specified value
+        if (StringUtils.isNullOrEmpty(trimmedUlimitSpec)) {
+            LOG.info().append("TrackedFileHandleFactory: using configured maxOpenFiles=").append(configuredMaxOpenFiles)
+                    .endl();
+            return configuredMaxOpenFiles;
+        }
+
+        final int ulimitPercent = parseAndValidateUlimitPercent(trimmedUlimitSpec);
+
+        if (maxFileDescriptorsPerProcess <= 0) {
+            LOG.warn().append(
+                    "TrackedFileHandleFactory: could not determine the process file descriptor ulimit, falling back to maxOpenFiles=")
+                    .append(configuredMaxOpenFiles).endl();
+            return configuredMaxOpenFiles;
+        }
+
+        final long roundedCapacity = Math.round(maxFileDescriptorsPerProcess * (ulimitPercent / 100.0));
+        final int capacity = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, roundedCapacity));
+        LOG.info().append("TrackedFileHandleFactory: computed maxOpenFiles=").append(capacity)
+                .append(" from process file descriptor ulimit=").append(maxFileDescriptorsPerProcess)
+                .append(" and maxOpenFilesUlimitPercent=").append(ulimitPercent).endl();
+        return capacity;
+    }
+
+    /**
+     * Parses and validates a non-blank, already-trimmed {@value #MAX_OPEN_FILES_ULIMIT_PERCENT_PROPERTY} value.
+     *
+     * @throws IllegalArgumentException if {@code trimmedUlimitSpec} isn't parseable as an integer, or resolves to a
+     *         value outside [{@value #MAX_OPEN_FILES_ULIMIT_PERCENT_MIN}, {@value #MAX_OPEN_FILES_ULIMIT_PERCENT_MAX}]
+     */
+    private static int parseAndValidateUlimitPercent(@NotNull final String trimmedUlimitSpec) {
+        final int ulimitPercent;
+        try {
+            ulimitPercent = Integer.parseInt(trimmedUlimitSpec);
+        } catch (final NumberFormatException e) {
+            throw new IllegalArgumentException(
+                    MAX_OPEN_FILES_ULIMIT_PERCENT_PROPERTY + "=\"" + trimmedUlimitSpec
+                            + "\" is not a valid value: expected a percentage such as \"70\"",
+                    e);
+        }
+        if (ulimitPercent < MAX_OPEN_FILES_ULIMIT_PERCENT_MIN || ulimitPercent > MAX_OPEN_FILES_ULIMIT_PERCENT_MAX) {
+            throw new IllegalArgumentException(
+                    MAX_OPEN_FILES_ULIMIT_PERCENT_PROPERTY + "=\"" + trimmedUlimitSpec + "\" is not a valid value: "
+                            + "must be between " + MAX_OPEN_FILES_ULIMIT_PERCENT_MIN + " and "
+                            + MAX_OPEN_FILES_ULIMIT_PERCENT_MAX + " (inclusive)");
+        }
+        return ulimitPercent;
+    }
+
+    /**
+     * Resolves {@link #MAX_OPEN_FILES_PROPERTY}. This property is mandatory because it's used either directly, or as a
+     * fallback if ulimit is used but can't be determined.
+     *
+     * @throws IllegalArgumentException if the configured value isn't parseable as an integer
+     */
+    private static int configuredMaxOpenFiles() {
+        final String rawValue = Configuration.getInstance().getProperty(MAX_OPEN_FILES_PROPERTY);
+        try {
+            return Integer.parseInt(rawValue.trim());
+        } catch (final NumberFormatException e) {
+            throw new IllegalArgumentException(
+                    MAX_OPEN_FILES_PROPERTY + "=\"" + rawValue + "\" is not a valid value: expected an integer",
+                    e);
+        }
+    }
+
+    /**
+     * Returns this process's file descriptor ulimit (soft {@code RLIMIT_NOFILE}), or {@code -1} if it can't be
+     * determined (e.g. on a non-Unix JVM).
+     */
+    private static long currentProcessMaxFileDescriptors() {
+        final OperatingSystemMXBean osBean = ManagementFactory.getOperatingSystemMXBean();
+        if (osBean instanceof final UnixOperatingSystemMXBean unixOsBean) {
+            return (unixOsBean.getMaxFileDescriptorCount());
+        }
+        return -1L;
     }
 
     private final static double DEFAULT_TARGET_USAGE_RATIO = 0.9;
@@ -80,8 +216,8 @@ public class TrackedFileHandleFactory implements FileHandleFactory {
             FileHandleFactory.toWriteTruncateCreateHandleCreator(this);
 
     /**
-     * Full constructor.
-     * 
+     * Non ulimit-aware constructor.
+     *
      * @param scheduler The {@link ScheduledExecutorService} to use for cleanup
      * @param capacity The total number of file handles to allow outstanding
      * @param targetUsageRatio The target usage threshold as a ratio of capacity, in [0.1, 0.9]
@@ -96,14 +232,15 @@ public class TrackedFileHandleFactory implements FileHandleFactory {
         this.scheduler = scheduler;
         this.capacity = Require.gtZero(capacity, "capacity");
         this.targetUsageRatio = Require.inRange(targetUsageRatio, 0.1, 0.9, "targetUsageRatio");
-        targetUsageThreshold = Require.gtZero((int) (capacity * targetUsageRatio), "targetUsageThreshold");
+        // Small capacities can round (int)(capacity * targetUsageRatio) down to 0 -- clamp to at least 1.
+        targetUsageThreshold = Math.max(1, (int) (capacity * targetUsageRatio));
 
         cleanupJobFuture = scheduler.scheduleAtFixedRate(
                 new CleanupJob(), cleanupIntervalMillis, cleanupIntervalMillis, TimeUnit.MILLISECONDS);
     }
 
     /**
-     * Constructor with default target usage ratio of 0.9 (90%) and cleanup attempts every 60 seconds.
+     * Non ulimit-aware constructor with default target usage ratio of 0.9 (90%) and cleanup attempts every 60 seconds.
      *
      * @param scheduler The {@link ScheduledExecutorService} to use for cleanup
      * @param capacity The total number of file handles to allow outstanding
@@ -111,6 +248,45 @@ public class TrackedFileHandleFactory implements FileHandleFactory {
     @VisibleForTesting
     TrackedFileHandleFactory(@NotNull final ScheduledExecutorService scheduler, final int capacity) {
         this(scheduler, capacity, DEFAULT_TARGET_USAGE_RATIO, DEFAULT_CLEANUP_INTERVAL_MILLIS);
+    }
+
+    /**
+     * Full ulimit-aware constructor. Resolves capacity via {@link #resolveMaxOpenFiles}.
+     *
+     * @param scheduler The {@link ScheduledExecutorService} to use for cleanup
+     * @param ulimitPercentSpec Selects how capacity is determined:
+     *        <ul>
+     *        <li>{@code null} or empty -- use the configured {@value #MAX_OPEN_FILES_PROPERTY} property</li>
+     *        <li>a percentage (e.g. {@code "70"} for 70%) -- compute capacity as that percentage of the ulimit</li>
+     *        </ul>
+     * @param targetUsageRatio The target usage threshold as a ratio of capacity, in [0.1, 0.9]
+     * @param cleanupIntervalMillis The interval for asynchronous cleanup attempts
+     */
+    @VisibleForTesting
+    TrackedFileHandleFactory(@NotNull final ScheduledExecutorService scheduler,
+            @Nullable final String ulimitPercentSpec,
+            final double targetUsageRatio, final long cleanupIntervalMillis) {
+        this(scheduler,
+                resolveMaxOpenFiles(ulimitPercentSpec, configuredMaxOpenFiles(), currentProcessMaxFileDescriptors()),
+                targetUsageRatio, cleanupIntervalMillis);
+    }
+
+    /**
+     * Ulimit-aware constructor with default target usage ratio of 0.9 (90%) and cleanup attempts every 60 seconds.
+     *
+     * @param scheduler The {@link ScheduledExecutorService} to use for cleanup
+     * @param ulimitPercentSpec Selects how capacity is determined:
+     *        <ul>
+     *        <li>{@code null} or empty -- use the configured {@value #MAX_OPEN_FILES_PROPERTY} property directly</li>
+     *        <li>a percentage (e.g. {@code "70"} for 70%) -- compute capacity as that percentage of the ulimit</li>
+     *        </ul>
+     *        {@value #MAX_OPEN_FILES_PROPERTY} must always be set in case it's needed because the ulimit can't be
+     *        determined
+     */
+    @VisibleForTesting
+    TrackedFileHandleFactory(@NotNull final ScheduledExecutorService scheduler,
+            @Nullable final String ulimitPercentSpec) {
+        this(scheduler, ulimitPercentSpec, DEFAULT_TARGET_USAGE_RATIO, DEFAULT_CLEANUP_INTERVAL_MILLIS);
     }
 
     @VisibleForTesting
