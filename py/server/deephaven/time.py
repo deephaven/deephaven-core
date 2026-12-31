@@ -7,7 +7,7 @@
 import datetime
 import sys
 import zoneinfo
-from typing import Literal, TypeAlias
+from typing import Literal, TypeAlias, cast
 
 import jpy
 import numpy
@@ -333,6 +333,22 @@ def to_j_time_zone(tz: TimeZoneLike | None) -> TimeZone | None:
         raise DHError(e) from e
 
 
+def _np_datetime64_to_pd_timestamp(dt: numpy.datetime64) -> pandas.Timestamp:
+    """
+    Converts a numpy.datetime64 that is not NaT to a pandas.Timestamp. Units finer than nanoseconds are truncated to
+    nanoseconds.
+    """
+    # pandas.Timestamp misreads or rejects units with a multiplier, such as "10m", and pandas 2 misreads units finer
+    # than nanoseconds. Convert to a plain unit that pandas supports first. Don't pick a finer unit than needed,
+    # because dates far from 1970 overflow it. Older NumPy versions then return a wrong date with no error.
+    unit, _ = numpy.datetime_data(dt)
+    if unit in ("ps", "fs", "as"):
+        unit = "ns"
+    elif unit not in ("ms", "us", "ns"):
+        unit = "s"
+    return cast(pandas.Timestamp, pandas.Timestamp(dt.astype(f"datetime64[{unit}]")))
+
+
 def to_j_local_date(dt: LocalDateLike | None) -> LocalDate | None:
     """
     Converts a date time value to a Java LocalDate.
@@ -365,7 +381,8 @@ def to_j_local_date(dt: LocalDateLike | None) -> LocalDate | None:
         ):
             return _JLocalDate.of(dt.year, dt.month, dt.day)
         elif isinstance(dt, numpy.datetime64):
-            return to_j_local_date(dt.astype(datetime.date))
+            # astype(datetime.date) would return an int for nanosecond units.
+            return to_j_local_date(_np_datetime64_to_pd_timestamp(dt))
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> LocalDate"
@@ -417,8 +434,9 @@ def to_j_local_time(dt: LocalTimeLike | None) -> LocalTime | None:
                 dt.hour, dt.minute, dt.second, dt.microsecond * _NANOS_PER_MICRO
             )
         elif isinstance(dt, numpy.datetime64):
-            # Conversion only supports micros resolution
-            return to_j_local_time(dt.astype(datetime.time))
+            # astype(datetime.time) would return an int for nanosecond units, and a datetime.date for units of days or
+            # longer.
+            return to_j_local_time(_np_datetime64_to_pd_timestamp(dt))
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> LocalTime"

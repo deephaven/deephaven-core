@@ -29,7 +29,7 @@ The date-time value to convert. If `None` or a null value such as `pandas.NaT` i
 - A `str` uses the format `yyyy-MM-dd`. For example, `2024-10-12` is October 12, 2024.
 - A [`datetime.date`](https://docs.python.org/3/library/datetime.html#datetime.date) converts directly.
 - A [`datetime.datetime`](https://docs.python.org/3/library/datetime.html#datetime.datetime) or [`pandas.Timestamp`](https://pandas.pydata.org/docs/reference/api/pandas.Timestamp.html) keeps its date as written. The time and time zone are discarded.
-- A [`numpy.datetime64`](https://numpy.org/doc/stable/reference/arrays.scalars.html#numpy.datetime64) keeps its date. A value with nanosecond units raises a `TypeError`, so convert it to microseconds first with `astype("datetime64[us]")`.
+- A [`numpy.datetime64`](https://numpy.org/doc/stable/reference/arrays.scalars.html#numpy.datetime64) keeps its date.
 
 </Param>
 </ParamTable>

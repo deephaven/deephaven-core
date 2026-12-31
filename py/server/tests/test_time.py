@@ -167,6 +167,32 @@ class TimeTestCase(BaseTestCase):
             to_j_local_date(False)
             self.fail("Expected TypeError")
 
+    def test_to_j_local_date_np_datetime64_units(self) -> None:
+        cases = [
+            (np.datetime64("2024-09-02T23:00:00.000000001", "ns"), "2024-09-02"),
+            # Before the epoch, the date must round down.
+            (np.datetime64("1969-12-31T23:59:59.999999999", "ns"), "1969-12-31"),
+            (np.datetime64("1677-09-21T00:12:44", "ns"), "1677-09-21"),
+            (np.datetime64("2024-09-02T23:00:00.000001", "us"), "2024-09-02"),
+            (np.datetime64("2024-09-02T23", "h"), "2024-09-02"),
+            (np.datetime64("2024-02", "M"), "2024-02-01"),
+            # Out of range for nanosecond units.
+            (np.datetime64("3000-01-01", "D"), "3000-01-01"),
+            # Out of range for microsecond units.
+            (np.datetime64("300000-01-01", "D"), "+300000-01-01"),
+            # Units with a multiplier: 3 * 2 days after the epoch.
+            (np.datetime64(3, "2D"), "1970-01-07"),
+            # Finer than nanoseconds.
+            (np.datetime64("1970-01-02T01:02:03.123456789", "ps"), "1970-01-02"),
+        ]
+        for dt64, expected in cases:
+            with self.subTest(dt64=dt64, dtype=dt64.dtype):
+                self.assertEqual(str(to_j_local_date(dt64)), expected)
+
+        # The result of to_np_datetime64 has nanosecond units.
+        dt64 = to_np_datetime64(to_j_instant("2024-09-02T23:00:00.000000001Z"))
+        self.assertEqual(str(to_j_local_date(dt64)), "2024-09-02")
+
     def test_to_j_local_time(self):
         lt = to_j_local_time("14:21:17.123456")
         self.assertEqual(str(lt), "14:21:17.123456")
@@ -207,6 +233,43 @@ class TimeTestCase(BaseTestCase):
         with self.assertRaises(TypeError):
             to_j_local_time(False)
             self.fail("Expected TypeError")
+
+    def test_to_j_local_time_np_datetime64_units(self) -> None:
+        cases = [
+            (
+                np.datetime64("2024-04-11T08:00:00.123456789", "ns"),
+                "08:00:00.123456789",
+            ),
+            # Before the epoch, the time must still count from the start of the day.
+            (
+                np.datetime64("1969-12-31T23:59:59.999999999", "ns"),
+                "23:59:59.999999999",
+            ),
+            (np.datetime64("1677-09-21T00:12:44", "ns"), "00:12:44"),
+            (np.datetime64("2024-04-11T08:00:00.123456", "us"), "08:00:00.123456"),
+            (np.datetime64("2024-04-11T08", "h"), "08:00"),
+            # A date with no time is the start of the day.
+            (np.datetime64("2024-01-01", "D"), "00:00"),
+            (np.datetime64("2024-01-04", "W"), "00:00"),
+            (np.datetime64("2024-02", "M"), "00:00"),
+            (np.datetime64("2024", "Y"), "00:00"),
+            # Out of range for nanosecond units.
+            (np.datetime64("3000-01-01T01:02:03", "s"), "01:02:03"),
+            # Units with a multiplier: 5 * 10 minutes after the epoch.
+            (np.datetime64(5, "10m"), "00:50"),
+            # Finer than nanoseconds.
+            (
+                np.datetime64("1970-01-02T01:02:03.123456789", "ps"),
+                "01:02:03.123456789",
+            ),
+        ]
+        for dt64, expected in cases:
+            with self.subTest(dt64=dt64, dtype=dt64.dtype):
+                self.assertEqual(str(to_j_local_time(dt64)), expected)
+
+        # The result of to_np_datetime64 has nanosecond units.
+        dt64 = to_np_datetime64(to_j_instant("2024-04-11T08:00:00.123456789Z"))
+        self.assertEqual(str(to_j_local_time(dt64)), "08:00:00.123456789")
 
     def test_to_j_instant(self):
         target = _JDateTimeUtils.parseZonedDateTime("2021-12-10T19:21:17.123456Z")
