@@ -20,7 +20,8 @@ import java.io.IOException;
 import java.util.Iterator;
 import java.util.PrimitiveIterator;
 
-public class LongChunkReader extends BaseChunkReader<WritableLongChunk<Values>> {
+public class LongChunkReader extends BaseChunkReader<WritableLongChunk<Values>>
+        implements WireValueReader<WritableLongChunk<Values>> {
     private static final String DEBUG_NAME = "LongChunkReader";
 
     // Number of elements decoded per bounded bulk-read window (see BaseChunkReader#BULK_READ_BUFFER_BYTES).
@@ -88,6 +89,58 @@ public class LongChunkReader extends BaseChunkReader<WritableLongChunk<Values>> 
         }
 
         return chunk;
+    }
+
+    @Override
+    public <RESULT> RESULT readWireValues(
+            @NotNull final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter,
+            @NotNull final PrimitiveIterator.OfLong bufferInfoIter,
+            @NotNull final DataInput is,
+            @NotNull final ResultBuilder<WritableLongChunk<Values>, RESULT> resultBuilder) throws IOException {
+        final ChunkWriter.FieldNodeInfo nodeInfo = fieldNodeIter.next();
+        final long validityBuffer = bufferInfoIter.nextLong();
+        final long payloadBuffer = bufferInfoIter.nextLong();
+
+        // the payload must hold every declared element before the element count sizes any allocation
+        final long payloadRead = (long) nodeInfo.numElements * Long.BYTES;
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+
+        final int numValidityWords = (nodeInfo.numElements + 63) / 64;
+        try (final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(nodeInfo.numElements);
+                final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityWords)) {
+            if (nodeInfo.numElements > 0) {
+                readValidityBuffer(is, options.useDeephavenNulls() ? 0 : numValidityWords, validityBuffer, isValid,
+                        DEBUG_NAME);
+                // reads the payload as it is, whichever way the column marks its nulls
+                useDeephavenNulls(is, nodeInfo, values, 0);
+                if (options.useDeephavenNulls()) {
+                    markDeephavenNulls(values, isValid);
+                }
+
+                final long overhangPayload = payloadBuffer - payloadRead;
+                if (overhangPayload > 0) {
+                    is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, overhangPayload));
+                }
+            }
+            return resultBuilder.build(values, isValid);
+        }
+    }
+
+    private static void markDeephavenNulls(
+            final WritableLongChunk<Values> values,
+            final WritableLongChunk<Values> isValid) {
+        final int numElements = values.size();
+        for (int vi = 0; vi < isValid.size(); ++vi) {
+            final int first = vi * 64;
+            final int bits = Math.min(64, numElements - first);
+            long validityWord = 0;
+            for (int bi = 0; bi < bits; ++bi) {
+                if (!values.isNull(first + bi)) {
+                    validityWord |= 1L << bi;
+                }
+            }
+            isValid.set(vi, validityWord);
+        }
     }
 
     private static void useDeephavenNulls(

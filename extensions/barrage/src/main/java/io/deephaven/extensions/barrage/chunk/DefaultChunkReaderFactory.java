@@ -87,6 +87,8 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             ArrowType.ArrowTypeID.Union,
             ArrowType.ArrowTypeID.Null);
 
+    private static final BigInteger TWO_TO_THE_64 = BigInteger.ONE.shiftLeft(64);
+
     public static final Logger log = LoggerFactory.getLogger(DefaultChunkReaderFactory.class);
     public static final DefaultChunkReaderFactory INSTANCE = new DefaultChunkReaderFactory();
 
@@ -521,7 +523,13 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final long dictId = dictEncoding.getId();
         final ArrowType.Int indexArrowType = dictEncoding.getIndexType();
         final int indexBitWidth = indexArrowType.getBitWidth();
-        final Class<?> indexJavaType = switch (indexBitWidth) {
+        // An 8 or 16 bit unsigned index is widened to an int, or the upper half of the index's range would be read as
+        // negative indices and one index as null. Deephaven nulls mark a null index with the signed type's null value,
+        // so the index is then read as signed. A wider unsigned index needs no widening: a dictionary holds at most
+        // Integer.MAX_VALUE values, so no valid index reaches the upper half.
+        final boolean widenIndex =
+                !indexArrowType.getIsSigned() && indexBitWidth < Integer.SIZE && !options.useDeephavenNulls();
+        final Class<?> indexJavaType = widenIndex ? int.class : switch (indexBitWidth) {
             case 8 -> byte.class;
             case 16 -> short.class;
             case 64 -> long.class;
@@ -529,7 +537,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         };
         final Field indexField = new Field("",
                 new org.apache.arrow.vector.types.pojo.FieldType(
-                        true, new ArrowType.Int(indexBitWidth, true), null),
+                        true, new ArrowType.Int(indexBitWidth, !widenIndex), null),
                 java.util.Collections.emptyList());
         final ChunkReader<? extends WritableChunk<Values>> indexReader = newReaderPojo(
                 new BarrageTypeInfo<>(indexJavaType, null, indexField),
@@ -958,12 +966,10 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return FloatChunkReader.transformFrom(new ShortChunkReader(options), (src, dst, dstOffset) -> {
-                    for (int ii = 0; ii < src.size(); ++ii) {
-                        final short value = src.get(ii);
-                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
-                                ? QueryConstants.NULL_FLOAT
-                                : Float16.toFloat(value));
+                return toFloatChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                    for (int ii = 0; ii < length; ++ii) {
+                        final short value = src.get(srcOffset + ii);
+                        dst.set(dstOffset + ii, Float16.toFloat(value));
                     }
                 });
 
@@ -1403,13 +1409,13 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
 
         switch (bitWidth) {
             case 8:
-                return ShortChunkReader.transformFrom(new ByteChunkReader(options),
-                        (src, dst, dstOffset) -> {
-                            for (int ii = 0; ii < src.size(); ++ii) {
-                                dst.set(dstOffset + ii,
-                                        maskIfOverflow(unsigned, QueryLanguageFunctionUtils.shortCast(src.get(ii))));
-                            }
-                        });
+                final int byteMask = unsigned ? 0xFF : -1;
+                return toShortChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                    for (int ii = 0; ii < length; ++ii) {
+                        final byte value = src.get(srcOffset + ii);
+                        dst.set(dstOffset + ii, (short) (value & byteMask));
+                    }
+                });
             case 16:
                 if (unsigned) {
                     return ShortChunkReader.transformFrom(new CharChunkReader(options),
@@ -1451,21 +1457,21 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
 
         switch (bitWidth) {
             case 8:
-                return IntChunkReader.transformFrom(new ByteChunkReader(options),
-                        (src, dst, dstOffset) -> {
-                            for (int ii = 0; ii < src.size(); ++ii) {
-                                dst.set(dstOffset + ii, maskIfOverflow(unsigned, Byte.BYTES,
-                                        QueryLanguageFunctionUtils.intCast(src.get(ii))));
-                            }
-                        });
+                final int byteMask = unsigned ? 0xFF : -1;
+                return toIntChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                    for (int ii = 0; ii < length; ++ii) {
+                        final byte value = src.get(srcOffset + ii);
+                        dst.set(dstOffset + ii, value & byteMask);
+                    }
+                });
             case 16:
                 if (unsigned) {
-                    return IntChunkReader.transformFrom(new CharChunkReader(options),
-                            (src, dst, dstOffset) -> {
-                                for (int ii = 0; ii < src.size(); ++ii) {
-                                    dst.set(dstOffset + ii, QueryLanguageFunctionUtils.intCast(src.get(ii)));
-                                }
-                            });
+                    return toIntChunk(new CharChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                        for (int ii = 0; ii < length; ++ii) {
+                            final char value = src.get(srcOffset + ii);
+                            dst.set(dstOffset + ii, value);
+                        }
+                    });
                 }
                 return IntChunkReader.transformFrom(new ShortChunkReader(options),
                         (src, dst, dstOffset) -> {
@@ -1524,13 +1530,13 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                             }
                         });
             case 32:
-                return LongChunkReader.transformFrom(new IntChunkReader(options),
-                        (src, dst, dstOffset) -> {
-                            for (int ii = 0; ii < src.size(); ++ii) {
-                                dst.set(dstOffset + ii, maskIfOverflow(unsigned, Integer.BYTES,
-                                        QueryLanguageFunctionUtils.longCast(src.get(ii))));
-                            }
-                        });
+                final long intMask = unsigned ? 0xFFFFFFFFL : -1L;
+                return toLongChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                    for (int ii = 0; ii < length; ++ii) {
+                        final int value = src.get(srcOffset + ii);
+                        dst.set(dstOffset + ii, value & intMask);
+                    }
+                });
             case 64:
                 // note unsigned long may overflow; but user has asked for this
                 return new LongChunkReader(options);
@@ -1577,9 +1583,18 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                     }
                 });
             case 64:
-                return transformToObject(new LongChunkReader(options), (src, dst, dstOffset) -> {
-                    for (int ii = 0; ii < src.size(); ++ii) {
-                        dst.set(dstOffset + ii, toBigInt(unsigned, src.get(ii)));
+                if (unsigned) {
+                    return toObjectChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                        for (int ii = 0; ii < length; ++ii) {
+                            final long value = src.get(srcOffset + ii);
+                            dst.set(dstOffset + ii, unsignedToBigInteger(value));
+                        }
+                    });
+                }
+                return toObjectChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                    for (int ii = 0; ii < length; ++ii) {
+                        final long value = src.get(srcOffset + ii);
+                        dst.set(dstOffset + ii, BigInteger.valueOf(value));
                     }
                 });
             default:
@@ -1877,21 +1892,18 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.Date dateType = (ArrowType.Date) arrowType;
         switch (dateType.getUnit()) {
             case DAY:
-                return transformToObject(new IntChunkReader(options), (src, dst, dstOffset) -> {
-                    for (int ii = 0; ii < src.size(); ++ii) {
-                        final int value = src.get(ii);
-                        dst.set(dstOffset + ii,
-                                value == QueryConstants.NULL_INT ? null : DateTimeUtils.epochDaysToLocalDate(value));
+                return toObjectChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                    for (int ii = 0; ii < length; ++ii) {
+                        final int value = src.get(srcOffset + ii);
+                        dst.set(dstOffset + ii, LocalDate.ofEpochDay(value));
                     }
                 });
             case MILLISECOND:
                 final long factor = Duration.ofDays(1).toMillis();
-                return transformToObject(new LongChunkReader(options), (src, dst, dstOffset) -> {
-                    for (int ii = 0; ii < src.size(); ++ii) {
-                        final long value = src.get(ii);
-                        dst.set(dstOffset + ii, value == QueryConstants.NULL_LONG
-                                ? null
-                                : DateTimeUtils.epochDaysToLocalDate(value / factor));
+                return toObjectChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                    for (int ii = 0; ii < length; ++ii) {
+                        final long value = src.get(srcOffset + ii);
+                        dst.set(dstOffset + ii, LocalDate.ofEpochDay(value / factor));
                     }
                 });
             default:
@@ -1955,10 +1967,10 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.Interval intervalType = (ArrowType.Interval) arrowType;
         switch (intervalType.getUnit()) {
             case YEAR_MONTH:
-                return transformToObject(new IntChunkReader(options), (src, dst, dstOffset) -> {
-                    for (int ii = 0; ii < src.size(); ++ii) {
-                        final int value = src.get(ii);
-                        dst.set(dstOffset + ii, value == QueryConstants.NULL_INT ? null : Period.ofMonths(value));
+                return toObjectChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
+                    for (int ii = 0; ii < length; ++ii) {
+                        final int value = src.get(srcOffset + ii);
+                        dst.set(dstOffset + ii, Period.ofMonths(value));
                     }
                 });
             case DAY_TIME:
@@ -2022,19 +2034,9 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         return value == QueryConstants.NULL_LONG ? null : BigInteger.valueOf(value);
     }
 
-    private static BigInteger toBigInt(final boolean unsigned, final long value) {
-        if (!unsigned) {
-            return toBigInt(value);
-        }
-        if (value == QueryConstants.NULL_LONG) {
-            return null;
-        }
-
-        BigInteger rv = BigInteger.valueOf(value);
-        if (value < 0) {
-            rv = rv.add(BigInteger.ONE.shiftLeft(64));
-        }
-        return rv;
+    private static BigInteger unsignedToBigInteger(final long value) {
+        final BigInteger signed = BigInteger.valueOf(value);
+        return value < 0 ? signed.add(TWO_TO_THE_64) : signed;
     }
 
     private static BigDecimal toBigDecimal(final long value) {
@@ -2053,6 +2055,45 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             rv = rv.add(new BigDecimal(BigInteger.ONE.shiftLeft(64)));
         }
         return rv;
+    }
+
+    // The helpers below convert the wire values before the null rows are set, so a value that has the bits of the wire
+    // type's null value is not read as null.
+
+    private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableShortChunk<Values>> toShortChunk(
+            final WireValueReader<WIRE> wireReader,
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableShortChunk<Values>> transformer) {
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableShortChunk::makeWritableChunk,
+                WritableChunk::asWritableShortChunk, true, transformer);
+    }
+
+    private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableIntChunk<Values>> toIntChunk(
+            final WireValueReader<WIRE> wireReader,
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableIntChunk<Values>> transformer) {
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableIntChunk::makeWritableChunk,
+                WritableChunk::asWritableIntChunk, true, transformer);
+    }
+
+    private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableLongChunk<Values>> toLongChunk(
+            final WireValueReader<WIRE> wireReader,
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableLongChunk<Values>> transformer) {
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableLongChunk::makeWritableChunk,
+                WritableChunk::asWritableLongChunk, true, transformer);
+    }
+
+    private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableFloatChunk<Values>> toFloatChunk(
+            final WireValueReader<WIRE> wireReader,
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableFloatChunk<Values>> transformer) {
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableFloatChunk::makeWritableChunk,
+                WritableChunk::asWritableFloatChunk, true, transformer);
+    }
+
+    private static <T, WIRE extends WritableChunk<Values>> ChunkReader<WritableObjectChunk<T, Values>> toObjectChunk(
+            final WireValueReader<WIRE> wireReader,
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableObjectChunk<T, Values>> transformer) {
+        // skips the null rows, because converting one would allocate for nothing
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableObjectChunk::makeWritableChunk,
+                WritableChunk::asWritableObjectChunk, false, transformer);
     }
 
     public static <T, WIRE_CHUNK_TYPE extends WritableChunk<Values>, CR extends ChunkReader<WIRE_CHUNK_TYPE>> ChunkReader<WritableObjectChunk<T, Values>> transformToObject(

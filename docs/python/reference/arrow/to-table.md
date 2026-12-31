@@ -79,6 +79,10 @@ The parameterized types map to these Deephaven column types:
 
 A round trip through [`to_arrow`](./to-arrow.md) and `to_table` does not restore every column type. For example, `java.math.BigDecimal` and `java.math.BigInteger` columns come back as `byte[]`, `java.time.ZonedDateTime` columns come back as `java.time.Instant`, and columns of most other object types come back as `java.lang.String`.
 
+### Values that Deephaven cannot hold
+
+Deephaven reserves one value of each primitive column type to mean null. If a PyArrow column holds that value, `to_table` returns it as null. The reserved values are the lowest value of `pa.int8`, `pa.int16`, `pa.int32`, and `pa.int64`, the lowest finite value of `pa.float32` and `pa.float64`, and the highest value of `pa.uint16`. Negative infinity is not reserved. To keep a reserved value, cast the column to a wider type before you call `to_table`. For example, cast `pa.uint16` to `pa.int32`.
+
 ## Examples
 
 The following example converts a PyArrow table to a Deephaven table:
