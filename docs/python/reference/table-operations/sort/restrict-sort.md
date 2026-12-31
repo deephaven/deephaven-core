@@ -26,11 +26,7 @@ A new table that only allows sorting on the columns specified in the `cols` argu
 
 ## Derived tables
 
-Whether a table derived from a `restrict_sort_to` result keeps the restriction depends on the operation:
-
-- [`where`](../filter/where.md), [`update`](../select/update.md), and [`rename_columns`](../select/rename-columns.md) keep the restriction.
-- [`select`](../select/select.md) and [`view`](../select/view.md) keep the restriction only when they rename or compute at least one column. When they only list existing columns, or when [`select`](../select/select.md) is called with no arguments, the result can be sorted on any column.
-- [`drop_columns`](../select/drop-columns.md) and [`head`](../filter/head.md) remove the restriction, so the result can be sorted on any column.
+Tables derived from a `restrict_sort_to` result with [`where`](../filter/where.md), [`update`](../select/update.md), or [`rename_columns`](../select/rename-columns.md) keep the restriction. Other operations, such as [`select`](../select/select.md), [`view`](../select/view.md), [`drop_columns`](../select/drop-columns.md), and [`head`](../filter/head.md), can return a table that allows sorting on any column. To make sure that a table is restricted, call `restrict_sort_to` as the last step.
 
 In a derived table that keeps the restriction:
 
