@@ -182,6 +182,8 @@ class TimeTestCase(BaseTestCase):
             (np.datetime64("300000-01-01", "D"), "+300000-01-01"),
             # Units with a multiplier: 3 * 2 days after the epoch.
             (np.datetime64(3, "2D"), "1970-01-07"),
+            # Units with a multiplier, out of range for plain nanosecond units.
+            (np.datetime64(3250368000000000000, "10ns"), "3000-01-01"),
             # Finer than nanoseconds.
             (np.datetime64("1970-01-02T01:02:03.123456789", "ps"), "1970-01-02"),
         ]
@@ -257,6 +259,8 @@ class TimeTestCase(BaseTestCase):
             (np.datetime64("3000-01-01T01:02:03", "s"), "01:02:03"),
             # Units with a multiplier: 5 * 10 minutes after the epoch.
             (np.datetime64(5, "10m"), "00:50"),
+            # Units with a multiplier, out of range for plain nanosecond units.
+            (np.datetime64(3250368000000000001, "10ns"), "00:00:00.000000010"),
             # Finer than nanoseconds.
             (
                 np.datetime64("1970-01-02T01:02:03.123456789", "ps"),

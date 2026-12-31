@@ -7,7 +7,7 @@
 import datetime
 import sys
 import zoneinfo
-from typing import Literal, TypeAlias, cast
+from typing import Literal, TypeAlias
 
 import jpy
 import numpy
@@ -43,6 +43,19 @@ _JSimpleDateFormat = jpy.get_type("java.text.SimpleDateFormat")
 
 _NANOS_PER_SECOND = 1000000000
 _NANOS_PER_MICRO = 1000
+# The number of each NumPy datetime64 unit in a day.
+_NP_UNITS_PER_DAY = {
+    "D": 1,
+    "h": 24,
+    "m": 24 * 60,
+    "s": 86400,
+    "ms": 86400 * 10**3,
+    "us": 86400 * 10**6,
+    "ns": 86400 * 10**9,
+    "ps": 86400 * 10**12,
+    "fs": 86400 * 10**15,
+    "as": 86400 * 10**18,
+}
 
 TimeZoneLike: TypeAlias = (
     TimeZone | str | datetime.tzinfo | datetime.datetime | pandas.Timestamp
@@ -333,20 +346,20 @@ def to_j_time_zone(tz: TimeZoneLike | None) -> TimeZone | None:
         raise DHError(e) from e
 
 
-def _np_datetime64_to_pd_timestamp(dt: numpy.datetime64) -> pandas.Timestamp:
+def _split_np_datetime64(dt: numpy.datetime64) -> tuple[int, int]:
     """
-    Converts a numpy.datetime64 that is not NaT to a pandas.Timestamp. Units finer than nanoseconds are truncated to
-    nanoseconds.
+    Splits a numpy.datetime64 that is not NaT into the number of days since the epoch and the nanoseconds since the
+    start of that day. Units finer than nanoseconds are truncated to nanoseconds.
     """
-    # pandas.Timestamp misreads or rejects units with a multiplier, such as "10m", and pandas 2 misreads units finer
-    # than nanoseconds. Convert to a plain unit that pandas supports first. Don't pick a finer unit than needed,
-    # because dates far from 1970 overflow it. Older NumPy versions then return a wrong date with no error.
-    unit, _ = numpy.datetime_data(dt)
-    if unit in ("ps", "fs", "as"):
-        unit = "ns"
-    elif unit not in ("ms", "us", "ns"):
-        unit = "s"
-    return cast(pandas.Timestamp, pandas.Timestamp(dt.astype(f"datetime64[{unit}]")))
+    unit, multiplier = numpy.datetime_data(dt)
+    if unit in ("Y", "M", "W"):
+        dt = dt.astype("datetime64[D]")
+        unit, multiplier = "D", 1
+    # Use Python integers, which can't overflow. Converting to another NumPy unit can overflow, and older NumPy versions
+    # then return a wrong value with no error.
+    units_per_day = _NP_UNITS_PER_DAY[unit]
+    days, rest = divmod(int(dt.astype(numpy.int64)) * multiplier, units_per_day)
+    return days, rest * _NP_UNITS_PER_DAY["ns"] // units_per_day
 
 
 def to_j_local_date(dt: LocalDateLike | None) -> LocalDate | None:
@@ -381,8 +394,8 @@ def to_j_local_date(dt: LocalDateLike | None) -> LocalDate | None:
         ):
             return _JLocalDate.of(dt.year, dt.month, dt.day)
         elif isinstance(dt, numpy.datetime64):
-            # astype(datetime.date) would return an int for nanosecond units.
-            return to_j_local_date(_np_datetime64_to_pd_timestamp(dt))
+            epoch_day, _ = _split_np_datetime64(dt)
+            return _JLocalDate.ofEpochDay(epoch_day)
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> LocalDate"
@@ -434,9 +447,8 @@ def to_j_local_time(dt: LocalTimeLike | None) -> LocalTime | None:
                 dt.hour, dt.minute, dt.second, dt.microsecond * _NANOS_PER_MICRO
             )
         elif isinstance(dt, numpy.datetime64):
-            # astype(datetime.time) would return an int for nanosecond units, and a datetime.date for units of days or
-            # longer.
-            return to_j_local_time(_np_datetime64_to_pd_timestamp(dt))
+            _, nano_of_day = _split_np_datetime64(dt)
+            return _JLocalTime.ofNanoOfDay(nano_of_day)
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> LocalTime"
