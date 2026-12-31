@@ -2,7 +2,7 @@
 title: Predicate Pushdown filtering
 ---
 
-Predicate pushdown in Deephaven filters data closer to the data sources, improving query performance by reducing the amount of data that needs to be processed. This guide explains how to use predicate pushdown filtering effectively.
+Predicate pushdown is a powerful feature in Deephaven that allows you to filter data closer to the data sources, improving query performance by reducing the amount of data that needs to be processed. This guide explains how to use predicate pushdown filtering effectively.
 
 ## Overview
 
@@ -10,7 +10,7 @@ Predicate pushdown lets a data source rule out data before Deephaven reads it. A
 
 Storage systems divide a table into regions. A [Parquet](./data-import-export/parquet-import.md) dataset, for example, is usually many files, and each file is divided into row groups. A region is one such file or row group. Each region can carry information about its contents, such as the minimum and maximum value of a column, that a filter can check without reading the data.
 
-For example, a [match](./use-filters.md#match-filters) or [range](./use-filters.md#range-filters) filter can use a row group's min/max statistics to skip the whole row group, or a whole file, when no value in it can pass. The engine never loads that data from storage, which matters most for large datasets in formats such as [Parquet](./data-import-export/parquet-import.md) and [Iceberg](./data-import-export/iceberg.md).
+For example, a [match](./use-filters.md#match-filters) or [range](./use-filters.md#range-filters) filter can use a row group's min/max statistics to skip the whole row group, or a whole file, when no value in it can pass. The engine never loads that data from storage, which is a major advantage for large datasets in formats such as [Parquet](./data-import-export/parquet-import.md) and [Iceberg](./data-import-export/iceberg.md).
 
 Pushdown can also change the order in which filters run. Without pushdown, the engine runs user-supplied filters one after another in the order you specify. The first filter to run decides which rows of the full table pass, and the engine hands only those rows to the next filter. This continues until only rows that satisfy every filter remain.
 
@@ -50,7 +50,7 @@ When working with [partitioned data](./partitioned-tables.md), such as [Parquet]
 
 ## Sorted data binary search
 
-Columns or regions with data stored in sorted order (ascending or descending) can efficiently evaluate [range](./use-filters.md#range-filters) and [match](./use-filters.md#match-filters) filters. Rather than scanning every row to evaluate the filter, the engine performs binary search, so it examines far fewer values.
+Columns or regions with data stored in sorted order (ascending or descending) can efficiently evaluate [range](./use-filters.md#range-filters) and [match](./use-filters.md#match-filters) filters. Rather than scanning every row to evaluate the filter, the engine performs binary search, drastically reducing the number of values to be examined.
 
 Deephaven detects sorted order for a column or region using table metadata. When the Deephaven engine sorts a table, it sets the metadata automatically. When it loads a Parquet file or Iceberg table that Deephaven wrote from sorted data, it sets the metadata for the leading sort column, which Deephaven records in each file. Deephaven ignores sort orders that other writers declare in Parquet or Iceberg metadata, because their ordering can differ from Deephaven's.
 
