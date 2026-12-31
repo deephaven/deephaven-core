@@ -10,13 +10,13 @@ Most formulas and filters need nothing. A formula or filter is **stateless** whe
 
 Find what your formula or filter does:
 
-| The formula or filter...                                                  | Use                                                                        |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Uses only the current row's values and has no side effects                | A plain string                                                             |
-| Changes state that nothing else uses, or depends on the order of rows     | [`with_serial`](#run-a-formula-in-row-order)                               |
-| Reads what another column or filter in the same call finishes writing     | A [Barrier](#order-two-columns-with-a-barrier)                             |
-| Changes state that another column or filter in the same call also changes | `with_serial` on each, plus a [Barrier](#order-two-columns-with-a-barrier) |
-| Shares state with another table                                           | Thread-safe code, such as a lock                                           |
+| The formula or filter...                                                  | Use                                                                                                       |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Uses only the current row's values and has no side effects                | A plain string                                                                                            |
+| Changes state that nothing else uses, or depends on the order of rows     | [`with_serial`](#run-a-formula-in-row-order)                                                              |
+| Reads what another column or filter in the same call finishes writing     | A [Barrier](#order-two-columns-with-a-barrier), plus `with_serial` on the writer unless it is thread-safe |
+| Changes state that another column or filter in the same call also changes | `with_serial` on each, plus a [Barrier](#order-two-columns-with-a-barrier)                                |
+| Shares state with another table                                           | Thread-safe code, such as a lock                                                                          |
 
 A formula is stateful if it changes a variable that other rows use, writes to a file or another external resource, or gives a result that depends on earlier rows. [Prefer stateless functions](#prefer-stateless-functions) shows the difference with an example.
 
@@ -163,7 +163,7 @@ result = (
 )
 ```
 
-With the Barrier, every row of `B` holds 6000000, so `MinB` and `MaxB` are equal. Without it, `B` can read the counter while `A` is still counting, and the two values differ.
+With the Barrier, every row of `B` holds 6000000, so `MinB` and `MaxB` are equal. Without it, `B` can read the counter while `A` is still counting, so the two values can differ.
 
 A Barrier orders columns relative to each other and does not make a column serial. If a column writes state that is not thread-safe, also mark it with `with_serial`.
 
