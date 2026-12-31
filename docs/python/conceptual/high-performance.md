@@ -62,7 +62,7 @@ You partition your files, sort tables, and create indexes yourself. The engine d
 - **Filter on partitioning columns first.** Ruling out whole files is usually the biggest saving available. Make this filter the first thing you do to the table, because other operations, such as [`update`](../reference/table-operations/select/update.md), open every file.
 - **Filter before you load data into memory.** The engine can skip files and row groups only while the data is still in files. If you call [`select`](../reference/table-operations/select/select.md) first, the engine reads every value before your filter can rule any out.
 - **Pass filters together.** In a single [`where`](../reference/table-operations/filter/where.md), the engine can start with the filters that take the least work, even if you write them last. For the rest, put the filter that removes the most rows first.
-- **Avoid filters that fix the order.** [Filters that must run in order](./query-engine/parallelization.md) limit how far the engine can rearrange them. So do filters that call Python functions.
+- **Avoid filters that fix the order.** [Filters that must run in order](./query-engine/parallelization.md) limit how far the engine can rearrange them. Filters that call Python functions can have the same effect.
 
 These techniques apply to live tables too. When new rows arrive, the engine can rule them out in the same ways. The exception is a [data index](#look-up-instead-of-search) on the whole table, which helps mainly when a query first filters the table. [Predicate Pushdown Filtering](../how-to-guides/predicate-pushdown.md) describes each technique, the order the engine tries them in, and how to tune them.
 
@@ -133,7 +133,7 @@ You can also [save an index with a Parquet file](../how-to-guides/data-indexes.m
 
 The cost of maintaining an index matters most for long-running queries. Most operations use an index only to calculate their first result. After that, they [process only what changed](#process-only-what-changed) and don't need it.
 
-So on a live table, an index makes new queries start faster, in exchange for a little work whenever the table's rows or keys change. That's worth it when queries keep starting from the same table. It usually isn't when a few queries start once and run all day. The exception is [`where_in`](../reference/table-operations/filter/where-in.md), which can keep using the index each time its set table changes.
+So on a live table, an index makes new queries start faster, in exchange for a little work whenever the table's rows or keys change. That's worth it when queries keep starting from the same table. It usually isn't when a few queries start once and run all day. The exceptions are [`where_in`](../reference/table-operations/filter/where-in.md) and [`where_not_in`](../reference/table-operations/filter/where-not-in.md), which can keep using the index each time their set table changes.
 
 ### When the engine ignores an index
 
@@ -250,4 +250,5 @@ These strategies build on each other. Sharing row sets lets one index serve many
 - [`view`](../reference/table-operations/select/view.md)
 - [`where`](../reference/table-operations/filter/where.md)
 - [`where_in`](../reference/table-operations/filter/where-in.md)
+- [`where_not_in`](../reference/table-operations/filter/where-not-in.md)
 - [`deephaven.experimental.data_index`](/core/pydoc/code/deephaven.experimental.data_index.html)

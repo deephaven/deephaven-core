@@ -133,7 +133,7 @@ You can also [save an index with a Parquet file](../how-to-guides/data-indexes.m
 
 The cost of maintaining an index matters most for long-running queries. Most operations use an index only to calculate their first result. After that, they [process only what changed](#process-only-what-changed) and don't need it.
 
-So on a live table, an index makes new queries start faster, in exchange for a little work whenever the table's rows or keys change. That's worth it when queries keep starting from the same table. It usually isn't when a few queries start once and run all day. The exception is [`whereIn`](../reference/table-operations/filter/where-in.md), which can keep using the index each time its set table changes.
+So on a live table, an index makes new queries start faster, in exchange for a little work whenever the table's rows or keys change. That's worth it when queries keep starting from the same table. It usually isn't when a few queries start once and run all day. The exceptions are [`whereIn`](../reference/table-operations/filter/where-in.md) and [`whereNotIn`](../reference/table-operations/filter/where-not-in.md), which can keep using the index each time their set table changes.
 
 ### When the engine ignores an index
 
@@ -250,4 +250,5 @@ These strategies build on each other. Sharing row sets lets one index serve many
 - [`view`](../reference/table-operations/select/view.md)
 - [`where`](../reference/table-operations/filter/where.md)
 - [`whereIn`](../reference/table-operations/filter/where-in.md)
+- [`whereNotIn`](../reference/table-operations/filter/where-not-in.md)
 - [`DataIndexer`](/core/javadoc/io/deephaven/engine/table/impl/indexer/DataIndexer.html)
