@@ -61,6 +61,7 @@ public class AddOnlyFirstOrLastChunkedOperator extends BaseAddOnlyFirstOrLastChu
 
         if (oldValue == QueryConstants.NULL_LONG) {
             redirections.set(destination, candidate);
+            onFirstRow(destination);
             return true;
         }
 

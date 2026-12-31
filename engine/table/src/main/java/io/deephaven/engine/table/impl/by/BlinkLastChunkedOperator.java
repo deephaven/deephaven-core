@@ -7,6 +7,7 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.TableUpdate;
+import io.deephaven.engine.table.WritableColumnSource;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.chunk.*;
 import io.deephaven.chunk.attributes.ChunkLengths;
@@ -22,7 +23,7 @@ import org.jetbrains.annotations.NotNull;
  *
  * @see Table#BLINK_TABLE_ATTRIBUTE
  */
-public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChunkedOperator {
+public class BlinkLastChunkedOperator extends BaseBlinkFirstOrLastChunkedOperator {
 
     BlinkLastChunkedOperator(@NotNull final MatchPair[] resultPairs, @NotNull final Table blinkTable) {
         super(resultPairs, blinkTable);
@@ -31,6 +32,19 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
     @Override
     public final boolean unchunkedRowSet() {
         return true;
+    }
+
+    @Override
+    public void ensureCapacity(final long tableSize) {
+        redirections.ensureCapacity(tableSize, true);
+    }
+
+    @Override
+    public final void startTrackingPrevValues() {
+        // Every row a destination receives replaces its last row, so the value at a key in outputColumns can change.
+        for (final WritableColumnSource<?> outputColumn : outputColumns) {
+            outputColumn.startTrackingPrevValues();
+        }
     }
 
     @Override
@@ -45,6 +59,7 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
             final int startPosition = startPositions.get(ii);
             final int runLength = length.get(ii);
             final long destination = destinations.get(startPosition);
+            maybeTakeEmptyDestination(destination);
             redirections.set(destination, inputRowKeys.get(startPosition + runLength - 1));
             stateModified.set(ii, true);
         }
@@ -59,6 +74,7 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
         if (chunkSize == 0) {
             return false;
         }
+        maybeTakeEmptyDestination(destination);
         redirections.set(destination, inputRowKeys.get(chunkSize - 1));
         return true;
     }
@@ -70,13 +86,23 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
         if (rowSet.isEmpty()) {
             return false;
         }
+        maybeTakeEmptyDestination(destination);
         redirections.set(destination, rowSet.lastRowKey());
         return true;
     }
 
+    private void maybeTakeEmptyDestination(final long destination) {
+        if (destination < destinationsAtStepStart) {
+            takeEmptyDestination(destination);
+        }
+    }
+
     @Override
     public void propagateInitialState(@NotNull final QueryTable resultTable, int startingDestinationsCount) {
-        copyStreamToResult(resultTable.getRowSet());
+        try (final RowSet filledDestinations = initializeEmptyDestinations(
+                resultTable.getRowSet(), startingDestinationsCount, redirections)) {
+            copyPermutedToResult(redirections, filledDestinations);
+        }
         redirections = null;
     }
 
@@ -86,7 +112,7 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
         Assert.assertion(downstream.removed().isEmpty() && downstream.shifted().empty(),
                 "downstream.removed.empty() && downstream.shifted.empty()");
         try (final RowSequence changedDestinations = downstream.modified().union(downstream.added())) {
-            copyStreamToResult(changedDestinations);
+            copyPermutedToResult(redirections, changedDestinations);
         }
         redirections = null;
     }
