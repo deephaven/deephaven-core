@@ -60,7 +60,7 @@ A [`TablePublisher`](../reference/table-operations/create/TablePublisher.md) is 
 
 The following example stands in for a sensor feed. A background thread adds one reading per second for a minute:
 
-```python ticking-table test-set=1 order=null
+```python ticking-table test-set=1 order=null reset
 import random
 import threading
 import time
