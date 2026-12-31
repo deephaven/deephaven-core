@@ -218,8 +218,6 @@ class TimeTestCase(BaseTestCase):
         dt = to_j_instant(dtn)
         self.assertEqual(str(target), str(dt))
 
-        # 1 ns is a rounding error
-        target = _JDateTimeUtils.parseZonedDateTime("2021-12-10T19:21:17.123456001Z")
         x = datetime.datetime(
             2021, 12, 10, 19, 21, 17, 123456, tzinfo=datetime.timezone.utc
         )
@@ -231,8 +229,6 @@ class TimeTestCase(BaseTestCase):
         dt = to_j_instant(x)
         self.assertEqual(str(target), str(dt))
 
-        # 1 ns is a rounding error
-        target = _JDateTimeUtils.parseZonedDateTime("2021-12-10T19:21:17.123456001Z")
         x = pd.Timestamp(x)
         dt = to_j_instant(x)
         self.assertEqual(str(target), str(dt))
@@ -254,6 +250,78 @@ class TimeTestCase(BaseTestCase):
             to_j_instant(False)
             self.fail("Expected TypeError")
 
+    def test_to_j_instant_exact(self) -> None:
+        utc = datetime.timezone.utc
+        ny = zoneinfo.ZoneInfo("America/New_York")
+        cases = [
+            (
+                datetime.datetime(2024, 11, 2, 1, 2, 3, 123456, tzinfo=utc),
+                "2024-11-02T01:02:03.123456Z",
+            ),
+            # Without a time zone, a datetime is in the local time zone, which is UTC in these tests
+            (
+                datetime.datetime(2024, 11, 2, 1, 2, 3, 123456),
+                "2024-11-02T01:02:03.123456Z",
+            ),
+            (
+                datetime.datetime(1960, 1, 1, 0, 0, 0, 1, tzinfo=utc),
+                "1960-01-01T00:00:00.000001Z",
+            ),
+            (
+                datetime.datetime(1960, 1, 1, 0, 0, 0, 1),
+                "1960-01-01T00:00:00.000001Z",
+            ),
+            (
+                datetime.datetime(3000, 1, 1, 0, 0, 0, 123457, tzinfo=utc),
+                "3000-01-01T00:00:00.123457Z",
+            ),
+            # 01:30 happens twice when daylight saving time ends, and fold picks which one
+            (
+                datetime.datetime(2024, 11, 3, 1, 30, 0, 1, tzinfo=ny, fold=0),
+                "2024-11-03T05:30:00.000001Z",
+            ),
+            (
+                datetime.datetime(2024, 11, 3, 1, 30, 0, 1, tzinfo=ny, fold=1),
+                "2024-11-03T06:30:00.000001Z",
+            ),
+            (
+                pd.Timestamp("2024-03-01 01:02:03.123456789"),
+                "2024-03-01T01:02:03.123456789Z",
+            ),
+            (
+                pd.Timestamp("2024-08-01 12:00:00.123456789", tz="America/New_York"),
+                "2024-08-01T16:00:00.123456789Z",
+            ),
+            (
+                pd.Timestamp("1960-01-01 00:00:00.000000001"),
+                "1960-01-01T00:00:00.000000001Z",
+            ),
+            (pd.Timestamp.min, "1677-09-21T00:12:43.145224193Z"),
+            (pd.Timestamp.max, "2262-04-11T23:47:16.854775807Z"),
+        ]
+        for dt, expected in cases:
+            with self.subTest(dt=repr(dt)):
+                self.assertEqual(expected, str(to_j_instant(dt)))
+
+    @unittest.skipIf(
+        int(pd.__version__.split(".")[0]) < 2,
+        "pandas 1 can't hold times after 2262",
+    )
+    def test_to_j_instant_pandas_beyond_nanosecond_range(self) -> None:
+        for dt64, expected in [
+            (
+                np.datetime64("3000-01-01T00:00:00.123456", "us"),
+                "3000-01-01T00:00:00.123456Z",
+            ),
+            (
+                np.datetime64("1500-01-01T00:00:00.001", "ms"),
+                "1500-01-01T00:00:00.001Z",
+            ),
+            (np.datetime64("20000-01-01", "s"), "+20000-01-01T00:00:00Z"),
+        ]:
+            with self.subTest(dt64=dt64):
+                self.assertEqual(expected, str(to_j_instant(pd.Timestamp(dt64))))
+
     def test_to_j_zdt(self):
         target = _JDateTimeUtils.parseZonedDateTime(
             "2021-12-10T14:21:17.123456-05:00[America/New_York]"
@@ -262,18 +330,13 @@ class TimeTestCase(BaseTestCase):
         dt = to_j_zdt("2021-12-10T14:21:17.123456 ET")
         self.assertEqual(str(target), str(dt))
 
-        # 1 ns is a rounding error
         target = _JDateTimeUtils.parseZonedDateTime(
-            "2021-12-10T14:21:17.123456001Z[Etc/UTC]"
+            "2021-12-10T14:21:17.123456Z[Etc/UTC]"
         )
         x = datetime.datetime(2021, 12, 10, 14, 21, 17, 123456)
         dt = to_j_zdt(x)
         self.assertEqual(str(target), str(dt))
 
-        # 1 ns is a rounding error
-        target = _JDateTimeUtils.parseZonedDateTime(
-            "2021-12-10T14:21:17.123456001Z[Etc/UTC]"
-        )
         x = pd.Timestamp(x)
         dt = to_j_zdt(x)
         self.assertEqual(str(target), str(dt))
@@ -300,6 +363,21 @@ class TimeTestCase(BaseTestCase):
         with self.assertRaises(TypeError):
             to_j_zdt(False)
             self.fail("Expected TypeError")
+
+    def test_to_j_zdt_exact(self) -> None:
+        dt = pd.Timestamp("2024-08-01 12:00:00.123456789", tz="America/New_York")
+        self.assertEqual(
+            "2024-08-01T12:00:00.123456789-04:00[America/New_York]", str(to_j_zdt(dt))
+        )
+
+    def test_to_j_duration_exact(self) -> None:
+        for days, expected in [
+            (1000, "PT24000H0.000001S"),
+            (-1000, "PT-23999H-59M-59.999999S"),
+        ]:
+            with self.subTest(days=days):
+                dt = datetime.timedelta(days=days, microseconds=1)
+                self.assertEqual(expected, str(to_j_duration(dt)))
 
     def test_to_j_duration(self):
         d = to_j_duration("PT1H")
