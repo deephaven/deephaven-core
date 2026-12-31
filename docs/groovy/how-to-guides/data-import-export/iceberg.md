@@ -176,6 +176,9 @@ taxis = icebergTaxis.table()
 
 ### Write Deephaven tables to Iceberg
 
+> [!NOTE]
+> Some S3-compatible stores reject the checksums that Deephaven sends with uploads by default. If writes fail with a checksum error, see [Why do S3 writes fail with a checksum error?](../../reference/community-questions/s3-checksum-errors.md).
+
 To write one or more Deephaven tables to Iceberg, first create the table(s) you want to write. This example uses two tables:
 
 ```groovy docker-config=iceberg test-set=1 order=source2024,source2025

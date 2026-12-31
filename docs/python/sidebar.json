@@ -2895,6 +2895,10 @@
                     "path": "reference/community-questions/aws-timeout.md"
                   },
                   {
+                    "label": "Why do S3 writes fail with a checksum error?",
+                    "path": "reference/community-questions/s3-checksum-errors.md"
+                  },
+                  {
                     "label": "How can I assume a specific role for S3?",
                     "path": "reference/community-questions/assume-role-s3-credentials.md"
                   }
