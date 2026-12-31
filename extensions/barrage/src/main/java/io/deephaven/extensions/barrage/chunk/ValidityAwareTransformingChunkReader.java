@@ -17,46 +17,46 @@ import java.util.function.Function;
 import java.util.function.IntFunction;
 
 /**
- * A {@link ChunkReader} that converts wire values into a different chunk type, and sets the null rows only after the
- * conversion. Unlike a {@link TransformingChunkReader}, whose transformer sees each null row as the null value of the
- * wire type, a wire value whose bits equal that null value is converted like any other value.
+ * A {@link ChunkReader} that converts wire values into a different chunk type, and sets the null rows from the validity
+ * buffer only after the conversion. Unlike a {@link TransformingChunkReader}, whose transformer sees each null row as
+ * the null value of the wire type, a wire value whose bits equal that null value is converted like any other value.
  *
  * @param <WIRE_CHUNK_TYPE> the chunk type of the wire values
  * @param <DEST_CHUNK_TYPE> the chunk type of the converted values
  */
-class WireValueConvertingChunkReader<WIRE_CHUNK_TYPE extends WritableChunk<Values>, DEST_CHUNK_TYPE extends WritableChunk<Values>>
+class ValidityAwareTransformingChunkReader<WIRE_CHUNK_TYPE extends WritableChunk<Values>, DEST_CHUNK_TYPE extends WritableChunk<Values>>
         extends BaseChunkReader<DEST_CHUNK_TYPE> {
 
     /**
      * Converts a range of wire values. The conversion does no null handling.
      */
     @FunctionalInterface
-    interface Converter<WIRE_CHUNK_TYPE, DEST_CHUNK_TYPE> {
-        void convert(WIRE_CHUNK_TYPE src, int srcOffset, DEST_CHUNK_TYPE dst, int dstOffset, int length);
+    interface Transformer<WIRE_CHUNK_TYPE, DEST_CHUNK_TYPE> {
+        void transform(WIRE_CHUNK_TYPE src, int srcOffset, DEST_CHUNK_TYPE dst, int dstOffset, int length);
     }
 
     private final WireValueReader<WIRE_CHUNK_TYPE> wireReader;
     private final IntFunction<DEST_CHUNK_TYPE> chunkFactory;
     private final Function<WritableChunk<Values>, DEST_CHUNK_TYPE> castFunction;
-    private final boolean convertNullRows;
-    private final Converter<WIRE_CHUNK_TYPE, DEST_CHUNK_TYPE> converter;
+    private final boolean transformNullRows;
+    private final Transformer<WIRE_CHUNK_TYPE, DEST_CHUNK_TYPE> transformer;
 
     /**
-     * @param convertNullRows whether the converter may be given the unspecified values of null rows. Converting a whole
-     *        chunk with one call is fastest for a cheap conversion that accepts every value; otherwise, the converter
-     *        is called once per run of non-null rows.
+     * @param transformNullRows whether the transformer may be given the unspecified values of null rows. Converting a
+     *        whole chunk with one call is fastest for a cheap conversion that accepts every value; otherwise, the
+     *        transformer is called once per run of non-null rows.
      */
-    WireValueConvertingChunkReader(
+    ValidityAwareTransformingChunkReader(
             @NotNull final WireValueReader<WIRE_CHUNK_TYPE> wireReader,
             @NotNull final IntFunction<DEST_CHUNK_TYPE> chunkFactory,
             @NotNull final Function<WritableChunk<Values>, DEST_CHUNK_TYPE> castFunction,
-            final boolean convertNullRows,
-            @NotNull final Converter<WIRE_CHUNK_TYPE, DEST_CHUNK_TYPE> converter) {
+            final boolean transformNullRows,
+            @NotNull final Transformer<WIRE_CHUNK_TYPE, DEST_CHUNK_TYPE> transformer) {
         this.wireReader = wireReader;
         this.chunkFactory = chunkFactory;
         this.castFunction = castFunction;
-        this.convertNullRows = convertNullRows;
-        this.converter = converter;
+        this.transformNullRows = transformNullRows;
+        this.transformer = transformer;
     }
 
     @Override
@@ -70,19 +70,19 @@ class WireValueConvertingChunkReader<WIRE_CHUNK_TYPE extends WritableChunk<Value
         return wireReader.readWireValues(fieldNodeIter, bufferInfoIter, is, (wireValues, isValid) -> {
             final DEST_CHUNK_TYPE chunk = castOrCreateChunk(
                     outChunk, outOffset, wireValues.size(), totalRows, chunkFactory, castFunction);
-            convert(wireValues, isValid, chunk, outOffset);
+            transform(wireValues, isValid, chunk, outOffset);
             return chunk;
         });
     }
 
-    private void convert(
+    private void transform(
             final WIRE_CHUNK_TYPE wireValues,
             final LongChunk<Values> isValid,
             final DEST_CHUNK_TYPE chunk,
             final int outOffset) {
         final int numElements = wireValues.size();
-        if (convertNullRows) {
-            converter.convert(wireValues, 0, chunk, outOffset, numElements);
+        if (transformNullRows) {
+            transformer.transform(wireValues, 0, chunk, outOffset, numElements);
         }
         // the start of the run of non-null rows that ends at ei
         int validStart = 0;
@@ -94,16 +94,16 @@ class WireValueConvertingChunkReader<WIRE_CHUNK_TYPE extends WritableChunk<Value
                 ei += Math.min(Long.numberOfTrailingZeros(~validityWord), bitsLeftInThisWord);
                 continue;
             }
-            if (!convertNullRows && validStart < ei) {
-                converter.convert(wireValues, validStart, chunk, outOffset + validStart, ei - validStart);
+            if (!transformNullRows && validStart < ei) {
+                transformer.transform(wireValues, validStart, chunk, outOffset + validStart, ei - validStart);
             }
             final int nulls = Math.min(Long.numberOfTrailingZeros(validityWord), bitsLeftInThisWord);
             chunk.fillWithNullValue(outOffset + ei, nulls);
             ei += nulls;
             validStart = ei;
         }
-        if (!convertNullRows && validStart < numElements) {
-            converter.convert(wireValues, validStart, chunk, outOffset + validStart, numElements - validStart);
+        if (!transformNullRows && validStart < numElements) {
+            transformer.transform(wireValues, validStart, chunk, outOffset + validStart, numElements - validStart);
         }
     }
 }

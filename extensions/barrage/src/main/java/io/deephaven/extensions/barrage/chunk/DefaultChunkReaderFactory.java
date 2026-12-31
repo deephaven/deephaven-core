@@ -2062,38 +2062,38 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
 
     private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableShortChunk<Values>> toShortChunk(
             final WireValueReader<WIRE> wireReader,
-            final WireValueConvertingChunkReader.Converter<WIRE, WritableShortChunk<Values>> converter) {
-        return new WireValueConvertingChunkReader<>(wireReader, WritableShortChunk::makeWritableChunk,
-                WritableChunk::asWritableShortChunk, true, converter);
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableShortChunk<Values>> transformer) {
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableShortChunk::makeWritableChunk,
+                WritableChunk::asWritableShortChunk, true, transformer);
     }
 
     private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableIntChunk<Values>> toIntChunk(
             final WireValueReader<WIRE> wireReader,
-            final WireValueConvertingChunkReader.Converter<WIRE, WritableIntChunk<Values>> converter) {
-        return new WireValueConvertingChunkReader<>(wireReader, WritableIntChunk::makeWritableChunk,
-                WritableChunk::asWritableIntChunk, true, converter);
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableIntChunk<Values>> transformer) {
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableIntChunk::makeWritableChunk,
+                WritableChunk::asWritableIntChunk, true, transformer);
     }
 
     private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableLongChunk<Values>> toLongChunk(
             final WireValueReader<WIRE> wireReader,
-            final WireValueConvertingChunkReader.Converter<WIRE, WritableLongChunk<Values>> converter) {
-        return new WireValueConvertingChunkReader<>(wireReader, WritableLongChunk::makeWritableChunk,
-                WritableChunk::asWritableLongChunk, true, converter);
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableLongChunk<Values>> transformer) {
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableLongChunk::makeWritableChunk,
+                WritableChunk::asWritableLongChunk, true, transformer);
     }
 
     private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableFloatChunk<Values>> toFloatChunk(
             final WireValueReader<WIRE> wireReader,
-            final WireValueConvertingChunkReader.Converter<WIRE, WritableFloatChunk<Values>> converter) {
-        return new WireValueConvertingChunkReader<>(wireReader, WritableFloatChunk::makeWritableChunk,
-                WritableChunk::asWritableFloatChunk, true, converter);
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableFloatChunk<Values>> transformer) {
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableFloatChunk::makeWritableChunk,
+                WritableChunk::asWritableFloatChunk, true, transformer);
     }
 
     private static <T, WIRE extends WritableChunk<Values>> ChunkReader<WritableObjectChunk<T, Values>> toObjectChunk(
             final WireValueReader<WIRE> wireReader,
-            final WireValueConvertingChunkReader.Converter<WIRE, WritableObjectChunk<T, Values>> converter) {
+            final ValidityAwareTransformingChunkReader.Transformer<WIRE, WritableObjectChunk<T, Values>> transformer) {
         // skips the null rows, because converting one would allocate for nothing
-        return new WireValueConvertingChunkReader<>(wireReader, WritableObjectChunk::makeWritableChunk,
-                WritableChunk::asWritableObjectChunk, false, converter);
+        return new ValidityAwareTransformingChunkReader<>(wireReader, WritableObjectChunk::makeWritableChunk,
+                WritableChunk::asWritableObjectChunk, false, transformer);
     }
 
     public static <T, WIRE_CHUNK_TYPE extends WritableChunk<Values>, CR extends ChunkReader<WIRE_CHUNK_TYPE>> ChunkReader<WritableObjectChunk<T, Values>> transformToObject(

@@ -24,32 +24,33 @@ import java.util.PrimitiveIterator;
 interface WireValueReader<WIRE_CHUNK_TYPE extends WritableChunk<Values>> {
 
     /**
-     * Uses the wire values before the reader releases them.
+     * Builds a result from the wire values and the null rows. The reader releases both once this returns, so the result
+     * must not refer to them.
      */
     @FunctionalInterface
-    interface Handler<WIRE_CHUNK_TYPE extends WritableChunk<Values>, RESULT> {
+    interface ResultBuilder<WIRE_CHUNK_TYPE extends WritableChunk<Values>, RESULT> {
         /**
          * @param wireValues one value per element; the value of a null element is unspecified
          * @param isValid a bitmap of 64 elements per word, with the bit of each non-null element set; bits past the
          *        last element are unspecified
          * @return the result to return from {@link WireValueReader#readWireValues}
          */
-        RESULT apply(@NotNull WIRE_CHUNK_TYPE wireValues, @NotNull LongChunk<Values> isValid);
+        RESULT build(@NotNull WIRE_CHUNK_TYPE wireValues, @NotNull LongChunk<Values> isValid);
     }
 
     /**
-     * Reads the column's wire values and hands them to {@code handler}. If the options ask for Deephaven nulls, then
-     * the null value of the wire type is the only mark of a null row, so each such value is reported as null.
+     * Reads the column's wire values and hands them to {@code resultBuilder}. If the options ask for Deephaven nulls,
+     * then the null value of the wire type is the only mark of a null row, so each such value is reported as null.
      *
      * @param fieldNodeIter the field nodes, positioned at the column's
      * @param bufferInfoIter the buffer lengths, positioned at the column's
      * @param is the message body, positioned at the column's buffers
-     * @param handler uses the values
-     * @return the handler's result
+     * @param resultBuilder builds the result from the values
+     * @return the result that {@code resultBuilder} builds
      */
     <RESULT> RESULT readWireValues(
             @NotNull Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter,
             @NotNull PrimitiveIterator.OfLong bufferInfoIter,
             @NotNull DataInput is,
-            @NotNull Handler<WIRE_CHUNK_TYPE, RESULT> handler) throws IOException;
+            @NotNull ResultBuilder<WIRE_CHUNK_TYPE, RESULT> resultBuilder) throws IOException;
 }

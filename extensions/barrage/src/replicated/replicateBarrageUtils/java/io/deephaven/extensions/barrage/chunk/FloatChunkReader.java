@@ -97,7 +97,7 @@ public class FloatChunkReader extends BaseChunkReader<WritableFloatChunk<Values>
             @NotNull final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter,
             @NotNull final PrimitiveIterator.OfLong bufferInfoIter,
             @NotNull final DataInput is,
-            @NotNull final Handler<WritableFloatChunk<Values>, RESULT> handler) throws IOException {
+            @NotNull final ResultBuilder<WritableFloatChunk<Values>, RESULT> resultBuilder) throws IOException {
         final ChunkWriter.FieldNodeInfo nodeInfo = fieldNodeIter.next();
         final long validityBuffer = bufferInfoIter.nextLong();
         final long payloadBuffer = bufferInfoIter.nextLong();
@@ -123,7 +123,7 @@ public class FloatChunkReader extends BaseChunkReader<WritableFloatChunk<Values>
                     is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, overhangPayload));
                 }
             }
-            return handler.apply(values, isValid);
+            return resultBuilder.build(values, isValid);
         }
     }
 
