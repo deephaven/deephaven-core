@@ -96,7 +96,7 @@ With `withSerial`, `OutOfOrder` is 0, because each row receives the ID that matc
 
 ## Run a filter in row order
 
-A serial filter also evaluates its rows one at a time, in row order. Use it for a filter whose result depends on a counter or on earlier rows.
+A serial filter also evaluates its rows one at a time, in row order. Use it for a filter whose result depends on a counter or on earlier rows. Serial counters suit static data. On a ticking table, don't rely on them. To keep the first rows of a table, use [`head`](../../reference/table-operations/filter/head.md).
 
 The following example keeps the first 100 rows of a large table by counting the rows the filter has seen:
 
@@ -172,5 +172,6 @@ Filters use Barriers the same way as columns. Deephaven can reorder filters, but
 - [Barrier](../../reference/query-language/types/Barrier.md)
 - [ConcurrencyControl](../../reference/query-language/types/ConcurrencyControl.md)
 - [`where`](../../reference/table-operations/filter/where.md)
+- [`head`](../../reference/table-operations/filter/head.md)
 - [`update`](../../reference/table-operations/select/update.md)
 - [ConcurrencyControl Javadoc](/core/javadoc/io/deephaven/api/ConcurrencyControl.html)
