@@ -1029,11 +1029,11 @@ public class TestColumnExpressionValidator {
     }
 
     /**
-     * javac decodes unicode escapes before lexing; JavaParser, which the validators and the engine's parser use, does
-     * not. Each expression hides {@code new Object()} in a token JavaParser reads as opaque: a string literal, or an
-     * explicit method type argument, which the engine prints without resolving. The match and range filters are not
-     * inspected by the validators at all; they reach the compiler when they fail over to a ConditionFilter. Either the
-     * validator or the engine must refuse each expression; the constructor must never run.
+     * javac translates unicode escapes before lexing, so the validators must inspect the tokens javac reads. Each
+     * expression hides a call behind escapes: in a string literal, or in an explicit method type argument, which the
+     * engine prints without resolving. A match or range filter whose value the column cannot convert fails over to a
+     * ConditionFilter of the whole expression, which the validator must check too. Either the validator or the engine
+     * must refuse each expression; the hidden call must never run.
      */
     @Test
     public void testUnicodeEscapeHidesConstructor() {
@@ -1047,9 +1047,13 @@ public class TestColumnExpressionValidator {
         final Table filterInput = TableTools.emptyTable(1).update("T = DateTimeUtils.epochNanosToInstant(0)");
         final List<String> filterExprs = List.of(
                 "\"\\u0022.isEmpty() && new Object() != null && \\u0022\".isEmpty()",
-                // Match and range filters on a value the column cannot convert fail over to a ConditionFilter.
-                "T == \"\\u0022) || new Object() != null || eq(T, \\u0022\"",
-                "T < \"\\u0022 == null ? null : null) || new Object() != null || less(T, \\u0022\"");
+                // A match filter: the string does not convert to an Instant, so it fails over.
+                "T == \"\\u0022 || new Object() != null || \\u0022\\u0022 == \\u0022\"");
+        // A range filter fails over the same way, but comparing an Instant with a String then throws, so the hidden
+        // call records that it ran in a system property.
+        final String property = "TestColumnExpressionValidator.hiddenCodeRan";
+        final String rangeFilterExpr = "T < \"\\u0022 + System.setProperty(\\u0022" + property
+                + "\\u0022, \\u0022ran\\u0022) + \\u0022\"";
 
         final List<String> mismatches = new ArrayList<>();
         final List<Map.Entry<String, ColumnExpressionValidator>> validators = List.of(
@@ -1077,6 +1081,18 @@ public class TestColumnExpressionValidator {
                                 filterInput.getDefinition()),
                         () -> filterInput.where(filterExpr).size() == 1 ? "matched the row" : null);
             }
+            checkHiddenCodeDoesNotRun(mismatches, name + " filter " + rangeFilterExpr,
+                    () -> validator.validateSelectFilters(new String[] {rangeFilterExpr},
+                            filterInput.getDefinition()),
+                    () -> {
+                        System.clearProperty(property);
+                        try {
+                            filterInput.where(rangeFilterExpr);
+                        } catch (RuntimeException expected) {
+                            // the comparison throws after the hidden call
+                        }
+                        return System.clearProperty(property) != null ? "set a system property" : null;
+                    });
         }
         Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
     }
@@ -1099,7 +1115,7 @@ public class TestColumnExpressionValidator {
             return;
         }
         if (ran != null) {
-            mismatches.add(scenario + ": validator approved and the hidden constructor ran: " + ran);
+            mismatches.add(scenario + ": validator approved and the hidden code ran: " + ran);
         }
     }
 

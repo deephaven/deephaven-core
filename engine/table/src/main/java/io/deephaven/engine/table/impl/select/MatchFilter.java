@@ -119,6 +119,26 @@ public class MatchFilter extends WhereFilterImpl implements ExposesChunkFilter, 
     }
 
     /**
+     * The {@link ConditionFilter} that {@link #init} compiles and delegates to if it cannot convert this filter's
+     * values, for a validator to inspect before init.
+     *
+     * @return the failover filter, or null if this filter has none or it cannot be created
+     */
+    @InternalUseOnly
+    @Nullable
+    public ConditionFilter getPotentialFailoverFilter() {
+        if (failoverFilter == null) {
+            return null;
+        }
+        try {
+            return failoverFilter.get();
+        } catch (final RuntimeException e) {
+            // init cannot fail over either, so it compiles nothing
+            return null;
+        }
+    }
+
+    /**
      * {@inheritDoc}
      * <p>
      * The renamed filter keeps the values this filter converted, rather than converting the values again against the

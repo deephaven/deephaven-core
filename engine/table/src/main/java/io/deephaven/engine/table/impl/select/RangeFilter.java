@@ -18,6 +18,7 @@ import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.util.type.TypeUtils;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -217,6 +218,26 @@ public class RangeFilter extends WhereFilterImpl implements ExposesChunkFilter {
     @VisibleForTesting
     public WhereFilter getRealFilter() {
         return filter;
+    }
+
+    /**
+     * The {@link ConditionFilter} that {@link #init} compiles and delegates to if it cannot use this filter's value,
+     * for a validator to inspect before init.
+     *
+     * @return the failover filter, or null if this filter has none or it cannot be created
+     */
+    @Nullable
+    public ConditionFilter getPotentialFailoverFilter() {
+        if (expression == null) {
+            return null;
+        }
+        try {
+            final WhereFilter failover = ConditionFilter.createConditionFilter(expression, parserConfiguration);
+            return failover instanceof ConditionFilter ? (ConditionFilter) failover : null;
+        } catch (final RuntimeException e) {
+            // init cannot fail over either, so it compiles nothing
+            return null;
+        }
     }
 
     @Override

@@ -6,6 +6,8 @@ package io.deephaven.engine.validation;
 import io.deephaven.engine.table.impl.select.ConditionFilter;
 import io.deephaven.engine.table.impl.select.ConjunctiveFilter;
 import io.deephaven.engine.table.impl.select.DisjunctiveFilter;
+import io.deephaven.engine.table.impl.select.MatchFilter;
+import io.deephaven.engine.table.impl.select.RangeFilter;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.select.WhereFilterInvertedImpl;
 import io.deephaven.engine.table.impl.select.WhereFilterSerialImpl;
@@ -23,7 +25,17 @@ enum ExtractConditionFilters implements WhereFilter.Visitor<Stream<ConditionFilt
 
     @Override
     public Stream<ConditionFilter> visitOther(WhereFilter filter) {
-        return filter instanceof ConditionFilter ? Stream.of((ConditionFilter) filter) : Stream.empty();
+        if (filter instanceof ConditionFilter) {
+            return Stream.of((ConditionFilter) filter);
+        }
+        // A match or range filter that cannot use its value compiles a ConditionFilter in its place.
+        if (filter instanceof MatchFilter) {
+            return Stream.ofNullable(((MatchFilter) filter).getPotentialFailoverFilter());
+        }
+        if (filter instanceof RangeFilter) {
+            return Stream.ofNullable(((RangeFilter) filter).getPotentialFailoverFilter());
+        }
+        return Stream.empty();
     }
 
     @Override

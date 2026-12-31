@@ -18,6 +18,20 @@ public interface ColumnExpressionValidator {
 
     void validateConditionFilters(List<ConditionFilter> conditionFilters, TableDefinition definition);
 
+    /**
+     * Whether the engine may compile the string a filter was built from by {@link WhereFilterFactory}: as a
+     * {@link ConditionFilter}, or as the formula a {@link MatchFilter} or {@link RangeFilter} fails over to when it
+     * cannot use its value.
+     *
+     * @param filter the filter
+     * @return whether the filter's string must be validated as a formula
+     */
+    static boolean mayCompile(final WhereFilter filter) {
+        try (final Stream<ConditionFilter> compiled = ExtractConditionFilters.of(filter)) {
+            return compiled.findAny().isPresent();
+        }
+    }
+
     default void validateWhereFilters(List<WhereFilter> whereFilter, TableDefinition definition) {
         validateConditionFilters(extractConditionFilters(whereFilter), definition);
     }

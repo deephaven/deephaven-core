@@ -87,7 +87,7 @@ public class MethodNameColumnExpressionValidator extends VoidVisitorAdapter<Obje
         final List<String> dummyAssignments = new ArrayList<>();
         for (int ii = 0; ii < whereFilters.length; ++ii) {
             final WhereFilter sf = whereFilters[ii];
-            if (sf instanceof ConditionFilter) {
+            if (ColumnExpressionValidator.mayCompile(sf)) {
                 dummyAssignments
                         .add(String.format("__boolean_placeholder_%d__ = (%s)", ii, conditionalExpressions[ii]));
             }
