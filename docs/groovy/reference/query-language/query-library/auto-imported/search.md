@@ -15,7 +15,7 @@ The search has the following requirements:
 
 - The values must be in ascending order. Unsorted values give meaningless results.
 - The values must not contain null. A null in the values can throw an exception.
-- In primitive arrays and vectors — such as a `double[]` or a `double` array column — neither the values nor the key can be [`NaN`](../../types/NaNs.md). A `NaN` can return a false match or make the query run forever. Boxed arrays, such as a `Double[]`, accept `NaN` as the largest value.
+- [`NaN`](../../types/NaNs.md) is the largest value, so `NaN` values belong at the end of the sorted order. A `NaN` key matches a `NaN` value.
 
 A null array or a null key returns [`NULL_INT`](./constants.md).
 
