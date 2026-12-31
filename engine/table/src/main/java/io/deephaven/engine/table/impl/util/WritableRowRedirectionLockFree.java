@@ -105,6 +105,9 @@ import org.jetbrains.annotations.NotNull;
  * populate the new array off to the side and do a volatile write to store its reference. The Reader's next read of it
  * is a volatile read, and it will pick it up then.
  *
+ * commitUpdates() then lets 'baseline' give back capacity it has stopped using, which replaces its array in the same
+ * way: the new array is populated off to the side and published by a volatile write, before 'updates' is released.
+ *
  * When commitUpdates() is done, it writes a null to the 'updates.keysAndValues'. At this point all writes to the
  * 'baseline' hashtable are finished as of the time of the write of the null. Next time the Reader reads this reference
  * and finds it null, this will be an acquire and all the values in 'baseline' will be visible.
@@ -175,6 +178,9 @@ public class WritableRowRedirectionLockFree implements WritableRowRedirection {
                 }
             });
         }
+        // A large cycle, or a table that has since shrunk, leaves the baseline with an array far larger than its
+        // contents.
+        baseline.releaseExcessCapacity();
         // Publish null (a volatile write, see the class comment), retaining the capacity for the next allocation. We
         // do not clear the old array in place, because a Reader@Idle may still be probing it.
         updates.resetToNullRetainingCapacity();
