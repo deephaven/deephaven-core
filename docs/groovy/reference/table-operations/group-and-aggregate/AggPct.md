@@ -39,7 +39,7 @@ The flag applies only to `int`, `long`, `float`, and `double` columns. Other col
 </Param>
 <Param name="pairs" type="String...">
 
-The input/output column name pairs. Used with `percentile`. Pass at least one column. To compute a percentile of every column that isn't a key column, use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.percentile`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#percentile(double)) instead, for example `source.aggAllBy(AggSpec.percentile(0.68), "X")` after `import io.deephaven.api.agg.spec.AggSpec`.
+The input/output column name pairs. Used with `percentile`. Pass at least one column. To compute a percentile of every column that is not a key column, use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.percentile`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#percentile(double)) instead, for example `source.aggAllBy(AggSpec.percentile(0.68), "X")` after `import io.deephaven.api.agg.spec.AggSpec`.
 
 - `"X"` outputs the requested percentile of `X` for each group.
 - `"Y = X"` outputs the requested percentile of `X` for each group and renames it to `Y`.
@@ -84,7 +84,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `AggPct`
 
-Use `AggPct` with [`aggBy`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`AggMed`](./AggMed.md), or [`medianBy`](./medianBy.md) to compute the median of every column that isn't a key column. For an approximate percentile, see [`AggApproxPct`](./AggApproxPct.md). `AggPct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which throws an error.
+Use `AggPct` with [`aggBy`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`AggMed`](./AggMed.md), or [`medianBy`](./medianBy.md) to compute the median of every column that is not a key column. For an approximate percentile, see [`AggApproxPct`](./AggApproxPct.md). `AggPct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which throws an error.
 
 ## Examples
 
@@ -154,7 +154,7 @@ In `resultAveraged`, each group's position rounds down instead of to the nearest
 
 The `MedNumber` column is the same in both tables, because the [`AggMed`](./AggMed.md) call does not change. By default, [`AggMed`](./AggMed.md) averages the two middle values of an even-sized group, which is the same calculation as `AggPct(0.5, true, ...)`. At any percentile, `AggPct` with `average` set to `true` averages only when the rounded-down position leaves exactly half of the group's values at or below it. At 0.5 that is every even-sized group. At 0.97 in this example, it is only group `C`.
 
-This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the 50th percentile `Number` with `ignoreNaN` set to `true`.
+This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile of `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the 50th percentile of `Number` with `ignoreNaN` set to `true`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggPct

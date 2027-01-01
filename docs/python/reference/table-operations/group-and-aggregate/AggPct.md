@@ -23,7 +23,7 @@ The percentile to calculate, as a fraction from 0.0 to 1.0, inclusive (for examp
 </Param>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column.
 
 - `["X"]` outputs the requested percentile of `X` for each group.
 - `["Y = X"]` outputs the requested percentile of `X` for each group and renames it to `Y`.
@@ -66,7 +66,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `agg.pct`
 
-Use `agg.pct` with [`agg_by`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`agg.median`](./AggMed.md), or [`median_by`](./medianBy.md) to compute the median of every column that isn't a key column. `agg.pct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which raises an error.
+Use `agg.pct` with [`agg_by`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`agg.median`](./AggMed.md), or [`median_by`](./medianBy.md) to compute the median of every column that is not a key column. `agg.pct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which raises an error.
 
 ## Examples
 
@@ -154,13 +154,13 @@ In `result_averaged`, each group's position rounds down instead of to the neares
 
 The `MedNumber` column is the same in both tables, because the [`agg.median`](./AggMed.md) call does not change. By default, [`agg.median`](./AggMed.md) averages the two middle values of an even-sized group, which is the same calculation as `agg.pct(percentile=0.5, average_evenly_divided=True)`. At any percentile, `agg.pct` with `average_evenly_divided=True` averages only when the rounded-down position leaves exactly half of the group's values at or below it. At 0.5 that is every even-sized group. At 0.97 in this example, it is only group `C`.
 
-This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile `Number` with `ignore_nan` set to `False`, and `IgnoreNaN` holds the 50th percentile `Number` with `ignore_nan` set to `True`.
+This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile of `Number` with `ignore_nan` set to `False`, and `IgnoreNaN` holds the 50th percentile of `Number` with `ignore_nan` set to `True`.
 
 ```python order=source,result
 from deephaven import new_table
 from deephaven.column import string_col, double_col
 from deephaven.constants import NAN_DOUBLE
-from deephaven import agg as agg
+from deephaven import agg
 
 source = new_table(
     [

@@ -15,7 +15,7 @@ median(cols: str | Sequence[str] | None = None, average_evenly_divided: bool = T
 <ParamTable>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that is not a key column.
 
 - `["X"]` outputs the median value in the `X` column for each group.
 - `["Y = X"]` outputs the median value in the `X` column for each group and renames it to `Y`.
@@ -59,7 +59,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `agg.median`
 
-Use `agg.median` in [`agg_by`](./aggBy.md) when the median is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the median is the only aggregation you need and you want it for every column that isn't a key column, use [`median_by`](./medianBy.md), which needs no aggregation object.
+Use `agg.median` in [`agg_by`](./aggBy.md) when the median is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the median is the only aggregation you need and you want it for every column that is not a key column, use [`median_by`](./medianBy.md), which needs no aggregation object.
 
 ## Examples
 
@@ -172,7 +172,7 @@ This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mi
 from deephaven import new_table
 from deephaven.column import string_col, double_col
 from deephaven.constants import NAN_DOUBLE
-from deephaven import agg as agg
+from deephaven import agg
 
 source = new_table(
     [
