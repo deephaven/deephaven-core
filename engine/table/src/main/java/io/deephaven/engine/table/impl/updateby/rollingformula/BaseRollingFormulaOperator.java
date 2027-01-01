@@ -12,11 +12,11 @@ import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
 import io.deephaven.engine.table.impl.select.FormulaColumn;
-import io.deephaven.engine.table.impl.select.FormulaUtil;
 import io.deephaven.engine.table.impl.sources.ArrayBackedColumnSource;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
 import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource;
 import io.deephaven.engine.table.impl.sources.WritableRedirectedColumnSource;
+import io.deephaven.engine.table.impl.updateby.RollingFormulaDefinitions;
 import io.deephaven.engine.table.impl.updateby.UpdateByOperator;
 import io.deephaven.engine.table.impl.updateby.rollingformula.ringbuffervectorwrapper.RingBufferVectorWrapper;
 import io.deephaven.engine.table.impl.util.ChunkUtils;
@@ -30,7 +30,7 @@ import java.util.Map;
 import java.util.function.IntConsumer;
 
 abstract class BaseRollingFormulaOperator extends UpdateByOperator {
-    protected final String PARAM_COLUMN_NAME = "__PARAM_COLUMN__";
+    protected final String PARAM_COLUMN_NAME = RollingFormulaDefinitions.PARAM_COLUMN_NAME;
 
     @NotNull
     final Map<Class<?>, FormulaColumn> formulaColumnMap;
@@ -114,11 +114,9 @@ abstract class BaseRollingFormulaOperator extends UpdateByOperator {
         // Re-use the formula column if it's already been created for this type. No need to synchronize; these
         // operators are created serially.
         formulaColumn = formulaColumnMap.computeIfAbsent(inputColumnType, t -> {
-            final FormulaColumn tmp = FormulaColumn.createFormulaColumn(outputColumnName,
-                    FormulaUtil.replaceFormulaTokens(formula, paramToken, PARAM_COLUMN_NAME));
-            final ColumnDefinition<?> inputColumnDefinition =
-                    ColumnDefinition.ofVector(PARAM_COLUMN_NAME, inputVectorType, inputColumnType);
-            tmp.initDef(Collections.singletonMap(PARAM_COLUMN_NAME, inputColumnDefinition), compilationProcessor);
+            final FormulaColumn tmp =
+                    RollingFormulaDefinitions.makeParamFormulaColumn(outputColumnName, formula, paramToken);
+            tmp.initDef(RollingFormulaDefinitions.paramFormulaInputDefinitions(inputColumnType), compilationProcessor);
             return tmp;
         });
     }

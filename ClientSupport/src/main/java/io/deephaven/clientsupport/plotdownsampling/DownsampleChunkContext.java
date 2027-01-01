@@ -21,6 +21,7 @@ import java.util.List;
 public class DownsampleChunkContext implements AutoCloseable {
     private final ColumnSource<Long> xColumnSource;
     private final ChunkSource.GetContext xContext;
+    private final ChunkSource.GetContext prevXContext;
 
     private final List<ColumnSource<?>> yColumnSources;
 
@@ -40,6 +41,7 @@ public class DownsampleChunkContext implements AutoCloseable {
             final int chunkSize) {
         this.xColumnSource = xColumnSource;
         this.xContext = xColumnSource.makeGetContext(chunkSize);
+        this.prevXContext = xColumnSource.makeGetContext(chunkSize);
         this.yColumnSources = yColumnSources;
         this.yContexts = new ChunkSource.GetContext[yColumnSources.size()];
         this.chunkSize = chunkSize;
@@ -63,15 +65,17 @@ public class DownsampleChunkContext implements AutoCloseable {
     }
 
     /**
-     * Requests a chunk from the X column source, using the internally tracked GetContext
-     * 
+     * Requests a chunk from the X column source, using the internally tracked GetContext. Previous and current values
+     * are read through separate contexts, so a chunk of previous values remains valid across one read of current
+     * values, and vice versa.
+     *
      * @param keys the keys in the column that values are needed for
      * @param usePrev whether or not previous values should be fetched
      * @return a LongChunk containing the values specified
      */
     public LongChunk<Values> getXValues(final RowSequence keys, final boolean usePrev) {
         // noinspection unchecked
-        return (LongChunk<Values>) (usePrev ? xColumnSource.getPrevChunk(xContext, keys)
+        return (LongChunk<Values>) (usePrev ? xColumnSource.getPrevChunk(prevXContext, keys)
                 : xColumnSource.getChunk(xContext, keys));
     }
 
@@ -116,6 +120,7 @@ public class DownsampleChunkContext implements AutoCloseable {
 
     public void close() {
         xContext.close();
+        prevXContext.close();
         for (final ChunkSource.GetContext context : yContexts) {
             if (context != null) {
                 context.close();

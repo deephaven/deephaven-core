@@ -110,10 +110,10 @@ final class InstantPushdownHandler {
                 // Not an Instant, so the statistics cannot place it.
                 return StatisticsEvaluator.ALWAYS_MAYBE;
             }
-            instantNanos[i] = DateTimeUtils.epochNanos((Instant) value);
-            if (value != null && !ParquetPushdownUtils.epochNanosToInstant(instantNanos[i]).equals(value)) {
-                // epochNanos wraps an Instant far before 1677 instead of rejecting it, so the result is some other
-                // instant -- possibly one a saturated statistic stands at -- and the statistics cannot place the value.
+            try {
+                instantNanos[i] = DateTimeUtils.epochNanos((Instant) value);
+            } catch (final DateTimeUtils.DateTimeOverflowException e) {
+                // Outside the range of epoch nanoseconds, where the statistics cannot place the value.
                 return StatisticsEvaluator.ALWAYS_MAYBE;
             }
         }

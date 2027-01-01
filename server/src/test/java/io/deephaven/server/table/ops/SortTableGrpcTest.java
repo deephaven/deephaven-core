@@ -116,4 +116,32 @@ public class SortTableGrpcTest extends GrpcTableOperationTestBase<SortTableReque
             release(response);
         }
     }
+
+    @Test
+    public void unknownDirectionNamesTheDirection() {
+        final TableReference source = ref(TableTools.emptyTable(5).view("Id=ii"));
+        final SortTableRequest request = SortTableRequest.newBuilder()
+                .setResultId(ExportTicketHelper.wrapExportIdInTicket(1))
+                .setSourceId(source)
+                .addSorts(SortDescriptor.newBuilder()
+                        .setColumnName("Id")
+                        .setDirection(SortDirection.UNKNOWN)
+                        .build())
+                .build();
+        assertError(request, Code.INVALID_ARGUMENT, "Unexpected sort direction: UNKNOWN (0)");
+    }
+
+    @Test
+    public void unrecognizedDirectionNamesItsValue() {
+        final TableReference source = ref(TableTools.emptyTable(5).view("Id=ii"));
+        final SortTableRequest request = SortTableRequest.newBuilder()
+                .setResultId(ExportTicketHelper.wrapExportIdInTicket(1))
+                .setSourceId(source)
+                .addSorts(SortDescriptor.newBuilder()
+                        .setColumnName("Id")
+                        .setDirectionValue(7)
+                        .build())
+                .build();
+        assertError(request, Code.INVALID_ARGUMENT, "Unexpected sort direction: UNRECOGNIZED (7)");
+    }
 }

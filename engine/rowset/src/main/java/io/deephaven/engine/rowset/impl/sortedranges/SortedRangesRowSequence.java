@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.rowset.impl.sortedranges;
 
+import io.deephaven.engine.rowset.impl.RowSetUtils;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
@@ -239,17 +240,10 @@ public class SortedRangesRowSequence extends RowSequenceAsChunkImpl {
         int i = startIdx;
         final long startValue = sar.absUnpackedGet(i);
         if (startIdx == endIdx) {
-            for (long offset = startOffset; offset <= endOffset; ++offset) {
-                if (!lac.accept(startValue + offset)) {
-                    return false;
-                }
-            }
-            return true;
+            return RowSetUtils.forEachRowKeyInRange(startValue + startOffset, startValue + endOffset, lac);
         }
-        for (long offset = startOffset; offset <= 0; ++offset) {
-            if (!lac.accept(startValue + offset)) {
-                return false;
-            }
+        if (!RowSetUtils.forEachRowKeyInRange(startValue + startOffset, startValue, lac)) {
+            return false;
         }
         ++i;
         long pendingStart = sar.unpackedGet(i);
@@ -262,15 +256,8 @@ public class SortedRangesRowSequence extends RowSequenceAsChunkImpl {
             final boolean iNeg = iData < 0;
             if (iNeg) {
                 final long iValue = -iData;
-                for (long v = pendingStart; v <= iValue; ++v) {
-                    if (!lac.accept(v)) {
-                        return false;
-                    }
-                    if (v == iValue) {
-                        // Stepping past the end wraps when it is the last key of the key space, and the wrapped value
-                        // compares as still inside the range.
-                        break;
-                    }
+                if (!RowSetUtils.forEachRowKeyInRange(pendingStart, iValue, lac)) {
+                    return false;
                 }
                 pendingStart = -1;
             } else {
@@ -291,15 +278,7 @@ public class SortedRangesRowSequence extends RowSequenceAsChunkImpl {
         final long iData = sar.unpackedGet(endIdx);
         if (iData < 0) {
             final long lastValue = -iData + endOffset;
-            for (long v = pendingStart + 1; v <= lastValue; ++v) {
-                if (!lac.accept(v)) {
-                    return false;
-                }
-                if (v == lastValue) {
-                    // As above: the final range may end at the last key of the key space.
-                    break;
-                }
-            }
+            return RowSetUtils.forEachRowKeyInRange(pendingStart + 1, lastValue, lac);
         } else {
             if (!lac.accept(iData)) {
                 return false;

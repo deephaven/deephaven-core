@@ -33,6 +33,7 @@ import io.deephaven.api.object.UnionObject;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.attributes.Values;
+import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.*;
 import io.deephaven.engine.table.impl.by.rollup.NullColumns;
@@ -110,6 +111,7 @@ import io.deephaven.qst.type.IntType;
 import io.deephaven.qst.type.StringType;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.annotations.FinalDefault;
+import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.util.type.ArrayTypeUtils;
 import io.deephaven.vector.ObjectVector;
 import io.deephaven.vector.ObjectVectorDirect;
@@ -135,6 +137,7 @@ import static io.deephaven.engine.table.impl.by.RollupConstants.*;
 import static io.deephaven.engine.table.impl.sources.regioned.kernel.BinarySearchKernelHelper.compareConsistentWithEquality;
 import static io.deephaven.util.QueryConstants.*;
 import static io.deephaven.util.type.TypeUtils.getBoxedType;
+import static io.deephaven.util.type.NumericTypeUtils.isFloat;
 import static io.deephaven.util.type.NumericTypeUtils.isNumeric;
 
 /**
@@ -142,6 +145,22 @@ import static io.deephaven.util.type.NumericTypeUtils.isNumeric;
  * aggregations}.
  */
 public class AggregationProcessor implements AggregationContextFactory {
+
+    /**
+     * Whether {@link AggSpecMedian} and {@link AggSpecPercentile} aggregations ignore NaN values when the spec does not
+     * specify {@code ignoreNaN}.
+     */
+    @VisibleForTesting
+    public static boolean PERCENTILE_IGNORE_NAN =
+            Configuration.getInstance().getBooleanWithDefault("AggregationProcessor.percentileIgnoreNaN", false);
+
+    /**
+     * Whether {@link AggSpecMin} and {@link AggSpecMax} aggregations ignore NaN values when the spec does not specify
+     * {@code ignoreNaN}.
+     */
+    @VisibleForTesting
+    public static boolean MIN_MAX_IGNORE_NAN =
+            Configuration.getInstance().getBooleanWithDefault("AggregationProcessor.minMaxIgnoreNaN", false);
 
     private enum Type {
         // @formatter:off
@@ -552,20 +571,22 @@ public class AggregationProcessor implements AggregationContextFactory {
             addBasicOperators((t, n) -> new FreezeByOperator(t, n, countOperator));
         }
 
-        final void addMinOrMaxOperators(final boolean isMin) {
+        final void addMinOrMaxOperators(final boolean isMin, final boolean ignoreNaN) {
             for (final Pair pair : resultPairs) {
                 final String inputName = pair.input().name();
                 final String resultName = pair.output().name();
 
-                addMinOrMaxOperator(isMin, inputName, resultName);
+                addMinOrMaxOperator(isMin, ignoreNaN, inputName, resultName);
             }
         }
 
-        final void addMinOrMaxOperator(final boolean isMin, @NotNull final String inputName,
-                @NotNull final String resultName) {
+        final void addMinOrMaxOperator(final boolean isMin, final boolean ignoreNaN,
+                @NotNull final String inputName, @NotNull final String resultName) {
             final ColumnSource<?> rawInputSource = table.getColumnSource(inputName);
             final Class<?> type = rawInputSource.getType();
             final ColumnSource<?> inputSource = maybeReinterpretInstantAsLong(rawInputSource);
+            // only float and double can be NaN; clear the flag for other types so min and max always share sets
+            final boolean newOperatorIgnoresNaN = ignoreNaN && isFloat(type);
 
             final int size = inputSources.size();
             for (int ii = 0; ii < size; ii++) {
@@ -573,7 +594,10 @@ public class AggregationProcessor implements AggregationContextFactory {
                     continue;
                 }
                 final IterativeChunkedAggregationOperator operator = operators.get(ii);
-                if (operator instanceof SsmChunkedMinMaxOperator) {
+                // a secondary operator reads the sets of the existing operator, so both must agree on whether the sets
+                // hold NaN values
+                if (operator instanceof SsmChunkedMinMaxOperator
+                        && ((SsmChunkedMinMaxOperator) operator).ignoresNaN() == newOperatorIgnoresNaN) {
                     final Collection<? extends ColumnSource<?>> resultColumns = operator.getResultColumns().values();
                     Assert.eq(1, "1", resultColumns.size(), "SsmChunkedMinMaxOperator.resultColumns.size()");
                     final Class<?> existingOperatorType = resultColumns.iterator().next().getType();
@@ -584,17 +608,21 @@ public class AggregationProcessor implements AggregationContextFactory {
                     }
                 }
             }
-            addOperator(makeMinOrMaxOperator(type, resultName, isMin, isAddOnly || isBlink), inputSource, inputName);
+            addOperator(makeMinOrMaxOperator(type, resultName, isMin, newOperatorIgnoresNaN, isAddOnly || isBlink),
+                    inputSource,
+                    inputName);
         }
 
         final IterativeChunkedAggregationOperator makePercentileOperator(final Class<?> type, final String name,
-                final double percentile, final boolean averageEvenlyDivided, final boolean onlyAdds) {
+                final double percentile, final boolean averageEvenlyDivided, final boolean ignoreNaN,
+                final boolean onlyAdds) {
             if (!table.isRefreshing()) {
+                // with no group-by columns, the one group receives every row of the table
                 return StaticPercentileOperator.make(type, compareConsistentWithEquality(type), percentile,
-                        averageEvenlyDivided, name);
+                        averageEvenlyDivided, ignoreNaN, name, groupByColumnNames.length == 0 ? table.size() : 0);
             }
             return new SsmChunkedPercentileOperator(type, compareConsistentWithEquality(type), percentile,
-                    averageEvenlyDivided, onlyAdds, name);
+                    averageEvenlyDivided, ignoreNaN, onlyAdds, name);
         }
 
         final void addFirstOrLastOperators(final boolean isFirst, final String exposeRedirectionAs) {
@@ -645,10 +673,18 @@ public class AggregationProcessor implements AggregationContextFactory {
                 inputSource = sortSource;
                 inputType = sortSource.getType();
             } else {
-                // Create a tuple source, because our underlying SSA does not handle multiple sort columns
-                inputSource = TupleSourceFactory.makeTupleSource(
-                        Arrays.stream(sortColumnNames).map(table::getColumnSource).toArray(ColumnSource[]::new));
-                // tuples order their elements by compareTo but test them for equality with equals
+                // Combine the sort columns into one Object column, because our underlying SSA does not handle multiple
+                // sort columns. The typed tuples of two or three columns compare their elements as sort does, and so
+                // does the ArrayTuple of more columns, except for float and double elements, which it compares by
+                // compareTo; a key compares those as sort does.
+                final ColumnSource<?>[] sortSources =
+                        Arrays.stream(sortColumnNames).map(table::getColumnSource).toArray(ColumnSource[]::new);
+                final boolean floatingPoint = Arrays.stream(sortSources)
+                        .anyMatch(cs -> cs.getChunkType() == ChunkType.Float || cs.getChunkType() == ChunkType.Double);
+                inputSource = sortSources.length > 3 && floatingPoint
+                        ? new SortedFirstOrLastKeySource(sortSources)
+                        : TupleSourceFactory.makeTupleSource(sortSources);
+                // tuples and keys order their elements by compareTo but test them for equality with equals
                 inputType = Object.class;
             }
             addOperator(
@@ -1137,24 +1173,30 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecMax max) {
-            addMinOrMaxOperators(false);
+            // fall back to the global default when the spec leaves ignoreNaN unset
+            addMinOrMaxOperators(false, max.ignoreNaN().orElse(MIN_MAX_IGNORE_NAN));
         }
 
         @Override
         public void visit(@NotNull final AggSpecMedian median) {
+            // fall back to the global default when the spec leaves ignoreNaN unset
             addBasicOperators(
-                    (t, n) -> makePercentileOperator(t, n, 0.50d, median.averageEvenlyDivided(), onlyAdds));
+                    (t, n) -> makePercentileOperator(t, n, 0.50d, median.averageEvenlyDivided(),
+                            median.ignoreNaN().orElse(PERCENTILE_IGNORE_NAN), onlyAdds));
         }
 
         @Override
         public void visit(@NotNull final AggSpecMin min) {
-            addMinOrMaxOperators(true);
+            // fall back to the global default when the spec leaves ignoreNaN unset
+            addMinOrMaxOperators(true, min.ignoreNaN().orElse(MIN_MAX_IGNORE_NAN));
         }
 
         @Override
         public void visit(@NotNull final AggSpecPercentile pct) {
+            // fall back to the global default when the spec leaves ignoreNaN unset
             addBasicOperators(
-                    (t, n) -> makePercentileOperator(t, n, pct.percentile(), pct.averageEvenlyDivided(), onlyAdds));
+                    (t, n) -> makePercentileOperator(t, n, pct.percentile(), pct.averageEvenlyDivided(),
+                            pct.ignoreNaN().orElse(PERCENTILE_IGNORE_NAN), onlyAdds));
         }
 
         @Override
@@ -1526,12 +1568,14 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecMax max) {
-            addMinOrMaxOperators(false);
+            // fall back to the global default when the spec leaves ignoreNaN unset
+            addMinOrMaxOperators(false, max.ignoreNaN().orElse(MIN_MAX_IGNORE_NAN));
         }
 
         @Override
         public void visit(@NotNull final AggSpecMin min) {
-            addMinOrMaxOperators(true);
+            // fall back to the global default when the spec leaves ignoreNaN unset
+            addMinOrMaxOperators(true, min.ignoreNaN().orElse(MIN_MAX_IGNORE_NAN));
         }
 
         @Override
@@ -1804,12 +1848,14 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecMax max) {
-            reaggregateMinOrMaxOperators(false);
+            // fall back to the global default when the spec leaves ignoreNaN unset
+            reaggregateMinOrMaxOperators(false, max.ignoreNaN().orElse(MIN_MAX_IGNORE_NAN));
         }
 
         @Override
         public void visit(@NotNull final AggSpecMin min) {
-            reaggregateMinOrMaxOperators(true);
+            // fall back to the global default when the spec leaves ignoreNaN unset
+            reaggregateMinOrMaxOperators(true, min.ignoreNaN().orElse(MIN_MAX_IGNORE_NAN));
         }
 
         @Override
@@ -1920,10 +1966,10 @@ public class AggregationProcessor implements AggregationContextFactory {
             addSortedFirstOrLastOperator(reaggregationSortColumns, isFirst, null);
         }
 
-        private void reaggregateMinOrMaxOperators(final boolean isMin) {
+        private void reaggregateMinOrMaxOperators(final boolean isMin, final boolean ignoreNaN) {
             for (final Pair pair : resultPairs) {
                 final String resultName = pair.output().name();
-                addMinOrMaxOperator(isMin, resultName, resultName);
+                addMinOrMaxOperator(isMin, ignoreNaN, resultName, resultName);
             }
         }
 
@@ -2209,18 +2255,19 @@ public class AggregationProcessor implements AggregationContextFactory {
             @NotNull final Class<?> type,
             @NotNull final String name,
             final boolean isMin,
+            final boolean ignoreNaN,
             final boolean isBlinkOrAddOnly) {
         if (!isBlinkOrAddOnly) {
-            return new SsmChunkedMinMaxOperator(type, compareConsistentWithEquality(type), isMin, name);
+            return new SsmChunkedMinMaxOperator(type, compareConsistentWithEquality(type), isMin, ignoreNaN, name);
         }
         if (type == Byte.class || type == byte.class) {
             return new ByteChunkedAddOnlyMinMaxOperator(isMin, name);
         } else if (type == Character.class || type == char.class) {
             return new CharChunkedAddOnlyMinMaxOperator(isMin, name);
         } else if (type == Double.class || type == double.class) {
-            return new DoubleChunkedAddOnlyMinMaxOperator(isMin, name);
+            return new DoubleChunkedAddOnlyMinMaxOperator(ignoreNaN, isMin, name);
         } else if (type == Float.class || type == float.class) {
-            return new FloatChunkedAddOnlyMinMaxOperator(isMin, name);
+            return new FloatChunkedAddOnlyMinMaxOperator(ignoreNaN, isMin, name);
         } else if (type == Integer.class || type == int.class) {
             return new IntChunkedAddOnlyMinMaxOperator(isMin, name);
         } else if (type == Long.class || type == long.class || type == Instant.class) {

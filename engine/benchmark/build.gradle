@@ -64,6 +64,7 @@ def createJmhTask = {
 
 createJmhTask('jmhRunSort', 'SortBenchmark')
 createJmhTask('jmhRunSortMulti', 'SortMultiBenchmark')
+createJmhTask('jmhRunSortLayout', 'SortLayoutBenchmark', [], '12g')
 createJmhTask('jmhRunRangeFilter', 'RangeFilterBenchmark')
 createJmhTask('jmhRunNaturalJoin', 'NaturalJoinBenchmark')
 createJmhTask('jmhRunNaturalJoinIncrementalUpdate', 'NaturalJoinIncrementalUpdateBenchmark')
@@ -92,6 +93,7 @@ createJmhTask('jmhRunPercentileBy', 'PercentileByBenchmark', [], '12g')
 createJmhTask('jmhRunPositionalSelect', 'PositionalSelectBenchmark', [], '32g')
 createJmhTask('jmhRunPositionalSelectRead', 'PositionalSelectReadBenchmark', [], '16g')
 createJmhTask('jmhRunAggregationKeyMatchFilter', 'AggregationKeyMatchFilterBenchmark', [], '31g')
+createJmhTask('jmhRunMatchFastPath', 'MatchFastPathBenchmark', [], '12g')
 
 def createDeephavenTestExecTask = {
     taskName, mainClass -> tasks.create(taskName, JavaExec, { JavaExec task ->

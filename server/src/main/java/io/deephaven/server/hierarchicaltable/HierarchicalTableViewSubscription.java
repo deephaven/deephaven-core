@@ -74,6 +74,8 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
     /**
      * We must capture the ExecutionContext when the subscription is created, because during processing we initiate
      * operations and should include the correct context for those subsequent operations as part of the propagation job.
+     * The snapshot constructs node sorts, and a sort by two or more columns compiles its kernel the first time the JVM
+     * sees the sort's shape, so the context includes the creator's QueryCompiler.
      */
     private final ExecutionContext executionContext;
 
@@ -123,7 +125,7 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
         this.listener = listener;
         this.subscriptionOptions = subscriptionOptions;
         this.intervalDurationNanos = NANOSECONDS.convert(intervalDurationMillis, MILLISECONDS);
-        this.executionContext = ExecutionContext.newBuilder().build();
+        this.executionContext = ExecutionContext.newBuilder().captureQueryCompiler().build();
 
         final String statsKey = BarragePerformanceLog.getKeyFor(
                 view.getHierarchicalTable(), view.getHierarchicalTable()::getDescription);

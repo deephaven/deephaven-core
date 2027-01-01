@@ -56,10 +56,10 @@ For these table types, you can:
 
 ```groovy ticking-table order=null
 import io.deephaven.engine.table.impl.sources.ring.RingTableTools
-import io.deephaven.engine.table.impl.TimeTable.Builder
+import io.deephaven.engine.table.impl.TimeTable
 
 // Create a blink table
-builder = new Builder().period("PT0.5s").blinkTable(true)
+builder = new TimeTable.Builder().period("PT0.5s").blinkTable(true)
 t = builder.build()
 
 // Create ring table that holds only the last 10 rows
@@ -73,10 +73,10 @@ Ring tables are ideal for scenarios where you need a sliding window of recent da
 [Blink tables](../../conceptual/table-types.md#specialization-3-blink) automatically clear all data after each update cycle, retaining only the most recent batch of rows. This makes them excellent for low-memory streaming applications:
 
 ```groovy ticking-table order=null
-import io.deephaven.engine.table.impl.TimeTable.Builder
+import io.deephaven.engine.table.impl.TimeTable
 
 // Create a blink table that only keeps data from the current cycle
-builder = new Builder().period("PT0.5s").blinkTable(true)
+builder = new TimeTable.Builder().period("PT0.5s").blinkTable(true)
 t = builder.build()
 ```
 

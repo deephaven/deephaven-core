@@ -92,8 +92,8 @@ plotBy(seriesName, source, xCol, yCol, groupByCol).show()
 ```groovy test-set=2 order=source,plotByInstrument default=plotByInstrument
 import static io.deephaven.csv.CsvTools.readCsv
 
-// source the data
-source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv")
+// source the data, sorted by time because large line charts need X values in ascending order
+source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").sort("Timestamp")
 
 // plot the data
 plotByInstrument = plotBy("Sept22", source, "Timestamp", "Price", "Instrument").show()
@@ -682,7 +682,7 @@ f = figure(2, 1)
 
 ### One row, two columns
 
-Let's instead place the subplots side by side by giving the figure one row and two columns. The series `Y` appears on the left, and `Z` on the right.
+To place subplots side by side, give the figure one row and two columns. The series `Y` appears on the left, and `Z` on the right.
 
 ```groovy test-set=11 order=f
 f = figure(1, 2)
@@ -740,7 +740,8 @@ The following example uses [`oneClick(t, byColumns...)`](../../reference/plot/on
 ```groovy skip-test
 import static io.deephaven.csv.CsvTools.readCsv
 
-source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv")
+// sort by time, because large line charts need X values in ascending order
+source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").sort("Timestamp")
 oc = oneClick(source, "Instrument")
 plotOneClick = plot("Plot", oc, "Timestamp", "Price").show()
 ```

@@ -91,7 +91,7 @@ Because static tables do not update, they have the following characteristics:
 2. Row keys never change either. The special variable `k` gives a row's [row key](../reference/community-questions/shifts.md#key-terms), a stable internal address for the row rather than its position.
 3. A static table never reprocesses a row, so [`select`](../reference/table-operations/select/select.md) and [`update`](../reference/table-operations/select/update.md) evaluate each formula once per row. [`view`](../reference/table-operations/select/view.md) and [`update_view`](../reference/table-operations/select/update-view.md) instead evaluate a formula each time a cell is read.
 
-Even on a static table, the engine assumes by default that formulas are stateless, which means they don't depend on mutable outside state or on the order in which rows are evaluated. It can therefore evaluate them in parallel. Mark a formula that changes shared state, or that depends on row order, with [`with_serial`](../reference/query-language/types/ConcurrencyControl.md#with_serial). When formulas in more than one column share state, they also need barriers. See [Parallelization](./query-engine/parallelization.md#controlling-concurrency-for-select-update-and-where).
+Even on a static table, the engine assumes by default that formulas are stateless, which means they don't depend on mutable outside state or on the order in which rows are evaluated. It can therefore evaluate them in parallel. Mark a formula that changes shared state, or that depends on row order, with [`with_serial`](../reference/query-language/types/ConcurrencyControl.md#with_serial). When formulas in more than one column share state, they also need barriers. See [Parallelization](./query-engine/parallelization.md#controlling-execution-order).
 
 Reading [CSV](../how-to-guides/data-import-export/csv-import.md), [Iceberg](../how-to-guides/data-import-export/iceberg.md), [Parquet](../how-to-guides/data-import-export/parquet-import.md), or [SQL](../how-to-guides/data-import-export/execute-sql-queries.md) data produces a static table by default. You can also create one with a table creation function such as [`new_table`](../how-to-guides/new-and-empty-table.md#new_table) or [`empty_table`](../how-to-guides/new-and-empty-table.md#empty_table). This example uses `empty_table` to construct a static table:
 
@@ -243,7 +243,7 @@ t_sum = t.view(["X", "Group"]).sum_by("Group")
 
 ![Two Deephaven tables — table 't' is a blink table and 't_sum' is aggregated with `sum_by`](../assets/conceptual/table-types/table-types-3.gif)
 
-These specialized aggregation semantics are not always what you want. The blink attribute is the table marker that turns on blink table semantics. To disable the semantics, call [`remove_blink`](../reference/table-operations/create/remove-blink.md) on the blink table. It returns a child table with the same rows as the parent blink table but without the blink attribute. The result still follows the blink table update pattern, where each cycle removes all previous rows and contains only the new ones:
+These specialized aggregation semantics are not always what you want. The blink attribute is the table marker that turns on blink table semantics. To disable the semantics, call [`remove_blink`](../reference/table-operations/create/remove-blink.md) on the blink table. It returns a child table with the same rows as the parent blink table but without the blink attribute. Because the result is no longer marked as a blink table, formulas that use the special variables `i`, `ii`, or `k`, or column array expressions other than a simple constant offset such as `X_[i-1]`, raise an error on it, so apply such formulas before calling `remove_blink`. The result still follows the blink table update pattern, where each cycle removes all previous rows and contains only the new ones:
 
 ```python test-set=4 ticking-table order=null
 t_no_blink = t.remove_blink()
@@ -259,6 +259,7 @@ t_sum_no_blink = t_no_blink.view(["X", "Group"]).sum_by("Group")
 Attempting to use the following operations on a blink table raises an error:
 
 - [`group_by`](../reference/table-operations/group-and-aggregate/groupBy.md)
+- [`head_by`](../reference/table-operations/group-and-aggregate/headBy.md) and [`tail_by`](../reference/table-operations/group-and-aggregate/tailBy.md)
 - [`partition_by`](../reference/table-operations/group-and-aggregate/partitionBy.md) (see [Partition a blink table](#partition-a-blink-table) for a workaround)
 - [`partitioned_agg_by`](../reference/table-operations/group-and-aggregate/partitionedAggBy.md)
 - [`head_pct`](../reference/table-operations/filter/head-pct.md)
@@ -316,7 +317,7 @@ t_append_only = blink_to_append_only(t)
 
 ### Create a blink table from an add-only table
 
-Use [`add_only_to_blink`](../reference/table-operations/create/add-only-to-blink.md) to convert an add-only table to a blink table. The conversion helps when the upstream add-only table is not fully in memory, or when you want [blink table aggregation semantics](#specialized-semantics-for-blink-tables). If the upstream table already holds all its rows in memory, the conversion increases memory use rather than reducing it, because the upstream table still keeps every row.
+Use [`add_only_to_blink`](../reference/table-operations/create/add-only-to-blink.md) to convert an add-only table to a blink table. The conversion helps when the upstream add-only table is not fully in memory, or when you want [blink table aggregation semantics](#specialized-semantics-for-blink-tables). If the upstream table already holds all its rows in memory, the conversion increases memory use rather than reducing it: the upstream table still keeps every row, and the blink table adds its own row set and listener.
 
 The following example converts an append-only time table to a blink table:
 
@@ -421,3 +422,5 @@ t_ring_without_initial = ring_table(parent=t, capacity=10, initialize=False)
 - [Create a time table](../how-to-guides/time-table.md)
 - [Create a ring table](../how-to-guides/ring-table.md)
 - [Kafka basic terminology](./kafka-basic-terms.md)
+- [`head_by`](../reference/table-operations/group-and-aggregate/headBy.md)
+- [`tail_by`](../reference/table-operations/group-and-aggregate/tailBy.md)

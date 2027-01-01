@@ -1,0 +1,1 @@
+{"file":"conceptual/live-data-ingestion.md","objects":{"prices":{"type":"Table","data":{"columns":[{"name":"Symbol","type":"java.lang.String"},{"name":"Price","type":"double"}],"rows":[[{"value":"SYM0"},{"value":"133.3138"}],[{"value":"SYM1"},{"value":"118.5549"}],[{"value":"SYM2"},{"value":"111.4922"}]]}}}}

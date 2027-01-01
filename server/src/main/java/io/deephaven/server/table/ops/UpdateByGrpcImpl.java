@@ -7,19 +7,18 @@ import com.google.protobuf.ProtocolStringList;
 import com.google.rpc.Code;
 import io.deephaven.api.ColumnName;
 import io.deephaven.api.Pair;
-import io.deephaven.api.Selectable;
 import io.deephaven.api.updateby.*;
 import io.deephaven.api.updateby.BadDataBehavior;
 import io.deephaven.api.updateby.spec.*;
 import io.deephaven.api.updateby.spec.WindowScale;
 import io.deephaven.auth.codegen.impl.TableServiceContextualAuthWiring;
 import io.deephaven.base.verify.Assert;
-import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
-import io.deephaven.engine.table.impl.select.FormulaUtil;
+import io.deephaven.engine.table.impl.MatchPair;
+import io.deephaven.engine.table.impl.select.FormulaColumn;
 import io.deephaven.engine.table.impl.select.SelectColumn;
-import io.deephaven.engine.util.TableTools;
+import io.deephaven.engine.table.impl.updateby.RollingFormulaDefinitions;
 import io.deephaven.engine.validation.ColumnExpressionValidator;
 import io.deephaven.proto.backplane.grpc.*;
 import io.deephaven.proto.backplane.grpc.BatchTableRequest;
@@ -36,8 +35,9 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.math.MathContext;
 import java.math.RoundingMode;
-import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -261,53 +261,48 @@ public final class UpdateByGrpcImpl extends GrpcTableOperation<UpdateByRequest> 
 
     private void validateFormulaNoParamToken(Table parent, List<ColumnName> groupByColumns,
             final UpdateByColumn.UpdateBySpec spec) {
-        // Uses columns from the original table, but with all non-key columns turned into a Vector
-        final Table formulaInputPrototype = TableTools.newTable(parent.getDefinition()).groupBy(groupByColumns);
+        // Validate the column the engine compiles, against the definitions it compiles it against: the group-by
+        // columns as scalars and every other column as a vector.
         final String formulaString = spec.getRollingFormula().getFormula();
-        final SelectColumn[] sc = SelectColumn.from(Selectable.from(formulaString));
-        expressionValidator.validateColumnExpressions(sc, new String[] {formulaString},
-                formulaInputPrototype.getDefinition());
+        final SelectColumn sc = RollingFormulaDefinitions.makeMultiColumnFormulaColumn(formulaString);
+        final Set<String> groupByColumnNames =
+                groupByColumns.stream().map(ColumnName::name).collect(Collectors.toSet());
+        final TableDefinition formulaInputDefinition = TableDefinition.of(RollingFormulaDefinitions
+                .multiColumnFormulaInputDefinitions(parent.getDefinition(), groupByColumnNames).values());
+        expressionValidator.validateColumnExpressions(new SelectColumn[] {sc}, new String[] {formulaString},
+                formulaInputDefinition);
     }
 
     private void validateFormulaWithParamToken(Table parent, List<ColumnName> groupByColumns,
             final UpdateByColumn.UpdateBySpec spec, final ProtocolStringList matchPairs) {
-        final Set<String> keyColumns =
-                groupByColumns.stream().map(ColumnName::name).collect(Collectors.toSet());
+        final RollingFormulaSpec formulaSpec = adaptRollingFormula(spec.getRollingFormula());
+        final String formula = formulaSpec.formula();
+        // noinspection deprecation
+        final String paramToken = formulaSpec.paramToken().orElseThrow();
+        final TableDefinition parentDefinition = parent.getDefinition();
 
-        List<Pair> pairs;
-        if (matchPairs.isEmpty()) {
-            pairs = parent.getDefinition().getColumnStream()
-                    .filter(cd -> !keyColumns.contains(cd.getName()))
-                    .map(cd -> Pair.of(ColumnName.of(cd.getName()), ColumnName.of(cd.getName())))
-                    .collect(Collectors.toList());
-        } else {
-            pairs = matchPairs.stream().map(Pair::parse).collect(Collectors.toList());
+        final MatchPair[] inputs = RollingFormulaDefinitions.paramFormulaInputs(parentDefinition, formulaSpec,
+                MatchPair.fromPairs(matchPairs.stream().map(Pair::parse).collect(Collectors.toList())),
+                MatchPair.fromPairs(groupByColumns));
+
+        // The engine compiles the formula once per input type, with the output name of the first input of that type,
+        // against a definition that holds only the param column.
+        final Map<Class<?>, MatchPair> firstInputByType = new LinkedHashMap<>();
+        for (final MatchPair input : inputs) {
+            parentDefinition.checkHasColumn(input.rightColumn());
+            firstInputByType.putIfAbsent(parentDefinition.getColumn(input.rightColumn()).getDataType(), input);
         }
-        pairs.forEach(pair -> {
-            final String inputName = pair.input().name();
-
-            // Uses key columns from the original table, plus one input at a time
-            final Collection<ColumnDefinition<?>> formulaInputDefinition =
-                    parent.getDefinition().getColumnStream()
-                            .filter(cd -> keyColumns.contains(cd.getName()) || cd.getName().equals(inputName))
-                            .collect(Collectors.toList());
-
-            final Table formulaInputPrototype =
-                    TableTools.newTable(TableDefinition.of(formulaInputDefinition)).groupBy(groupByColumns);
-
-            final String formulaString = spec.getRollingFormula().getFormula();
-            // Substitute the param token with FormulaUtil.replaceFormulaTokens, the literal token-aware replace
-            // BaseRollingFormulaOperator uses at runtime, so the validator inspects the string the engine compiles.
-            // Build the expanded output=expression assignment once and pass it as both the parsed Selectable and the
-            // original expression; validators such as MethodNameColumnExpressionValidator re-parse the original and
-            // require the Column=Formula form, so passing the bare formula would break them.
-            final String expandedExpression = pair.output().name() + "="
-                    + FormulaUtil.replaceFormulaTokens(formulaString,
-                            spec.getRollingFormula().getParamToken(), inputName);
-            final SelectColumn[] sc = SelectColumn.from(Selectable.from(expandedExpression));
-
-            expressionValidator.validateColumnExpressions(sc, new String[] {expandedExpression},
-                    formulaInputPrototype.getDefinition());
+        firstInputByType.forEach((inputType, input) -> {
+            final FormulaColumn formulaColumn =
+                    RollingFormulaDefinitions.makeParamFormulaColumn(input.leftColumn(), formula, paramToken);
+            // Validators such as MethodNameColumnExpressionValidator re-parse the original expression and require the
+            // Column=Formula form.
+            final String expression =
+                    input.leftColumn() + "=" + RollingFormulaDefinitions.replaceParamToken(formula, paramToken);
+            final TableDefinition formulaInputDefinition =
+                    TableDefinition.of(RollingFormulaDefinitions.paramFormulaInputDefinitions(inputType).values());
+            expressionValidator.validateColumnExpressions(new SelectColumn[] {formulaColumn},
+                    new String[] {expression}, formulaInputDefinition);
         });
     }
 

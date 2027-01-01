@@ -57,6 +57,14 @@ setup(
         "Programming Language :: Python :: 3.15",
     ],
     python_requires=">=3.10",
-    install_requires=["pyarrow", "grpcio", "protobuf", "numpy", "pandas"],
+    install_requires=[
+        "pyarrow>=19.0.0",
+        # The generated code in deephaven_core/proto fails to import with a grpcio or protobuf older than the version it
+        # was generated with. Raise these two minimums whenever that code is regenerated with newer versions.
+        "grpcio>=1.76.0",
+        "protobuf>=6.31.1",
+        "numpy>=1.24.0",
+        "pandas>=2.3.0",
+    ],
     package_data={"pydeephaven": ["py.typed"]},
 )

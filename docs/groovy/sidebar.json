@@ -52,6 +52,10 @@
                 "path": "getting-started/crash-course/query-strings.md"
               },
               {
+                "label": "Query Parallelization",
+                "path": "getting-started/crash-course/parallelization.md"
+              },
+              {
                 "label": "Recipes, not loops!",
                 "path": "getting-started/crash-course/vectorization-vs-loops.md"
               },
@@ -110,6 +114,10 @@
               {
                 "label": "Live DAG",
                 "path": "conceptual/dag.md"
+              },
+              {
+                "label": "Live data ingestion",
+                "path": "conceptual/live-data-ingestion.md"
               },
               {
                 "label": "Initialization and updates",
@@ -331,6 +339,10 @@
               {
                 "label": "Hierarchical tables",
                 "items": [
+                  {
+                    "label": "Overview",
+                    "path": "conceptual/hierarchical-tables.md"
+                  },
                   {
                     "label": "Rollup tables",
                     "path": "how-to-guides/rollup-table.md"
@@ -597,7 +609,7 @@
                     "path": "how-to-guides/custom-themes.md"
                   },
                   {
-                    "label": "Use IFrames",
+                    "label": "IFrames",
                     "path": "how-to-guides/use-iframes.md"
                   }
                 ]
@@ -846,7 +858,7 @@
                     "path": "how-to-guides/performance/track-processing-time.md"
                   },
                   {
-                    "label": "Barrage metrics",
+                    "label": "Monitor and tune Barrage performance",
                     "path": "how-to-guides/performance/barrage-performance.md"
                   },
                   {
@@ -1244,11 +1256,11 @@
                 "label": "Advanced table constructors",
                 "items": [
                   {
-                    "label": "addOnlyToBlink",
+                    "label": "AddOnlyToBlinkTableAdapter.toBlink",
                     "path": "reference/table-operations/create/addOnlyToBlink.md"
                   },
                   {
-                    "label": "blinkToAppendOnly",
+                    "label": "BlinkTableTools.blinkToAppendOnly",
                     "path": "reference/table-operations/create/blink-to-append-only.md"
                   },
                   {
@@ -2702,6 +2714,10 @@
                     "path": "reference/query-language/types/durations.md"
                   },
                   {
+                    "label": "Filter",
+                    "path": "reference/query-language/types/Filter.md"
+                  },
+                  {
                     "label": "Casting",
                     "path": "reference/query-language/control-flow/casting.md"
                   },
@@ -2720,6 +2736,10 @@
                   {
                     "label": "Periods",
                     "path": "reference/query-language/types/periods.md"
+                  },
+                  {
+                    "label": "Selectable",
+                    "path": "reference/query-language/types/Selectable.md"
                   },
                   {
                     "label": "Strings",
@@ -2837,7 +2857,7 @@
                     "path": "reference/query-language/query-library/auto-imported/java.md"
                   },
                   {
-                    "label": "Data types",
+                    "label": "Auto-imported data types",
                     "path": "reference/query-language/query-library/auto-imported/data-types.md"
                   }
                 ]
@@ -3053,7 +3073,7 @@
                 "label": "Console and IDE",
                 "items": [
                   {
-                    "label": "Is there a utility to pretty print a table to log?",
+                    "label": "Is there a utility to pretty-print a table to the log?",
                     "path": "reference/community-questions/utility-to-pretty-print-table.md"
                   },
                   {

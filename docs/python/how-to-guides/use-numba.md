@@ -11,7 +11,7 @@ A [Python function](./python-functions.md) in a [query string](./query-string-ov
 > [!NOTE]
 > Numba is an optional package, and whether you already have it depends on how you run Deephaven:
 >
-> - Since 41.3, the `deephaven-core` and `deephaven-server` pip packages don't install it.
+> - Since 41.3, the `deephaven-core` and `deephaven-server` pip packages don't install it. Starting in version 44.0, you can install it with the `numba` extra: `pip install "deephaven-core[numba]"`.
 > - The `ghcr.io/deephaven/server` Docker images include it from version 43.0. The 41.3 through 42.x images don't.
 >
 > Each example on this page runs `pip install numba` first, which does nothing if Numba is already installed. For the fastest [query string](./query-string-overview.md) calls, install Numba before Deephaven starts, as [Use Numba functions in query strings](#use-numba-functions-in-query-strings) explains.
@@ -245,6 +245,7 @@ When Numba is installed at startup, these rules apply to [`@vectorize`](https://
 - Deephaven passes a `@vectorize` function whole [chunks](../conceptual/vectorization-and-recipes.md#the-chunk-architecture) of column data as arrays, so one call computes many rows. A `@guvectorize` function still receives one row's values per call.
 - A `@vectorize` function must be the whole [formula](./formulas.md), as in `"C = f(A, B)"`. You can't use it inside a larger expression or cast its result.
 - Each argument to a `@vectorize` function must be a column, a variable, or a constant.
+- A null in a Boolean or String argument makes the call fail. Filter out the nulls first, for example with [`where`](../reference/table-operations/filter/where.md) and `!isNull(Flag)`.
 
 If you install Numba with `pip` in a running session instead, Deephaven treats `@vectorize` and `@guvectorize` functions like plain [Python functions](./python-functions.md) until the server restarts. Each call receives one row's values, and Deephaven takes the column types from [type hints](./python-functions.md#type-hints), not from the Numba signature.
 

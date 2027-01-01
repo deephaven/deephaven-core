@@ -890,7 +890,7 @@ f = (
 
 ### One row, two columns
 
-Let's instead place the subplots side by side by giving the figure one row and two columns. The series `Y` appears on the left, and `Z` on the right.
+To place subplots side by side, give the figure one row and two columns. The series `Y` appears on the left, and `Z` on the right.
 
 ```python test-set=11 order=f
 f = (
@@ -956,9 +956,10 @@ from deephaven import read_csv
 from deephaven.plot.selectable_dataset import one_click
 from deephaven.plot.figure import Figure
 
+# sort by time, because large line charts need X values in ascending order
 source = read_csv(
     "https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv"
-)
+).sort("Timestamp")
 oc = one_click(t=source, by=["Instrument"], require_all_filters=True)
 plot = Figure().plot_xy(series_name="Plot", t=oc, x="Timestamp", y="Price").show()
 ```

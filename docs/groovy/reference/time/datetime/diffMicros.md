@@ -2,12 +2,12 @@
 title: diffMicros
 ---
 
-`diffMicros` returns the difference in microseconds between two date-time values, as a `long`.
+`diffMicros` returns the difference in microseconds between two [date-time](../../query-language/types/date-time.md) values, as a `long`.
 
 ## Syntax
 
-```
-diffDays(start, end)
+```groovy syntax
+diffMicros(start, end)
 ```
 
 ## Parameters
@@ -15,42 +15,70 @@ diffDays(start, end)
 <ParamTable>
 <Param name="start" type="Instant">
 
-The start time of the range.
+The start of the time range. Used with an [`Instant`](../../query-language/types/date-time.md#instant) value for `end`.
 
 </Param>
 <Param name="start" type="ZonedDateTime">
 
-The start time of the range.
+The start of the time range. Used with a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) value for `end`.
 
 </Param>
 <Param name="end" type="Instant">
 
-The end time of the range.
+The end of the time range. Used with an [`Instant`](../../query-language/types/date-time.md#instant) value for `start`.
 
 </Param>
 <Param name="end" type="ZonedDateTime">
 
-The end time of the range.
+The end of the time range. Used with a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) value for `start`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-Returns the difference in microseconds between the supplied start and end values.
+The value of `end` minus `start` in microseconds, as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if `end` is before `start` by at least one microsecond. A partial microsecond is dropped, not rounded, so a smaller difference returns `0`.
+
+Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if either input is outside the range that nanoseconds since the Epoch can represent (1677-09-21 to 2262-04-11), or if the difference is more than about 292 years in either direction.
 
 ## Examples
 
-```groovy order=:log
-d1 = parseInstant("2022-01-01T00:00:00 ET")
-d2 = parseInstant("2022-01-02T00:00:00 ET")
+The following example gets the difference in microseconds between two [`Instant`](../../query-language/types/date-time.md#instant) values, first from start to end and then in reverse. The remaining 789 nanoseconds are dropped.
 
-difference = diffMicros(d1, d2)
-println difference
+```groovy order=:log
+start = parseInstant("2022-01-01T00:00:00 ET")
+end = parseInstant("2022-01-01T00:00:00.123456789 ET")
+
+println diffMicros(start, end)
+println diffMicros(end, start)
 ```
 
-## Related Documentation
+The following example uses `diffMicros` in a [query string](../../../how-to-guides/query-string-overview.md) to add the difference in microseconds between two columns to a table.
+
+```groovy order=source
+source = emptyTable(4).update(
+    "Start = '2024-01-01T00:00:00 ET'",
+    "End = Start + ii * SECOND",
+    "Micros = diffMicros(Start, End)"
+)
+```
+
+## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time literals in query strings](../../../how-to-guides/date-time-literals.md)
+- [Date-time type](../../query-language/types/date-time.md)
+- [Nulls](../../query-language/types/nulls.md)
+- [`diffNanos`](./diffNanos.md)
+- [`diffMillis`](./diffMillis.md)
+- [`diffSeconds`](./diffSeconds.md)
+- [`diffMinutes`](./diffMinutes.md)
+- [`diffDays`](./diffDays.md)
+- [`diffYears365`](./diffYears365.md)
+- [`diffYearsAvg`](./diffYearsAvg.md)
 - [`parseInstant`](./parseInstant.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#diffMicros(java.time.Instant,java.time.Instant))
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
+- [`update`](../../table-operations/select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/time/DateTimeUtils.html#diffMicros(java.time.Instant,java.time.Instant))

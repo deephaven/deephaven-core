@@ -962,29 +962,38 @@ public abstract class FlightMessageRoundTripTest {
     public void testLocalDateCol() throws Exception {
         final Table source = TableTools.emptyTable(10).update("LD = java.time.LocalDate.ofEpochDay(ii)");
         final ColumnSource<LocalDate> ld = source.getColumnSource("LD");
+        // the table may arrive in several record batches; each batch's rows start at the batch's offset in the table
+        final MutableInt batchOffset = new MutableInt(0);
         assertRoundTripDataEqual(true, null, source,
                 recordBatch -> {
                     final FieldVector fv = recordBatch.getFieldVectors().get(0);
                     final DateMilliVector dmv = (DateMilliVector) fv;
-                    for (int ii = 0; ii < source.intSize(); ++ii) {
-                        Assert.equals(ld.get(ii), "ld.get(ii)", dmv.getObject(ii).toLocalDate(),
-                                "dmv.getObject(ii).toLocalDate()");
+                    for (int ii = 0; ii < recordBatch.getRowCount(); ++ii) {
+                        Assert.equals(ld.get(batchOffset.get() + ii), "ld.get(batchOffset.get() + ii)",
+                                dmv.getObject(ii).toLocalDate(), "dmv.getObject(ii).toLocalDate()");
                     }
+                    batchOffset.add(recordBatch.getRowCount());
                 });
+        Assert.eq(batchOffset.get(), "batchOffset.get()", source.intSize(), "source.intSize()");
     }
 
     @Test
     public void testLocalTimeCol() throws Exception {
         final Table source = TableTools.emptyTable(10).update("LT = java.time.LocalTime.ofSecondOfDay(ii * 60 * 60)");
         final ColumnSource<LocalTime> lt = source.getColumnSource("LT");
+        // the table may arrive in several record batches; each batch's rows start at the batch's offset in the table
+        final MutableInt batchOffset = new MutableInt(0);
         assertRoundTripDataEqual(true, null, source,
                 recordBatch -> {
                     final FieldVector fv = recordBatch.getFieldVectors().get(0);
                     final TimeNanoVector tnv = (TimeNanoVector) fv;
-                    for (int ii = 0; ii < source.intSize(); ++ii) {
-                        Assert.eq(lt.get(ii).toNanoOfDay(), "lt.get(ii).toNanoOfDay()", tnv.get(ii), "tnv.get(ii)");
+                    for (int ii = 0; ii < recordBatch.getRowCount(); ++ii) {
+                        Assert.eq(lt.get(batchOffset.get() + ii).toNanoOfDay(),
+                                "lt.get(batchOffset.get() + ii).toNanoOfDay()", tnv.get(ii), "tnv.get(ii)");
                     }
+                    batchOffset.add(recordBatch.getRowCount());
                 });
+        Assert.eq(batchOffset.get(), "batchOffset.get()", source.intSize(), "source.intSize()");
     }
 
     @Test
@@ -1097,6 +1106,51 @@ public abstract class FlightMessageRoundTripTest {
                 for (int i = 0; i < rowCount; ++i) {
                     assertEquals("double match: ", sourceDoubles.get(offset + i), dv.get(i), 0.000001);
                 }
+            }
+            assertEquals(table.size(), totalRowCount);
+        }
+    }
+
+    @Test
+    public void testDoExchangeSecondSnapshotRequestRejected() throws Exception {
+        final String staticTableName = "secondSnapshotRequestTest";
+        final Table table = TableTools.emptyTable(10).update("I = i", "J = i + 0.01");
+        ExecutionContext.getContext().getQueryScope().putParam(staticTableName, table);
+
+        final byte[] magic = new byte[] {100, 112, 104, 110}; // equivalent to '0x6E687064' (ASCII "dphn")
+        final byte[] msg = BarrageUtil.createSnapshotRequestMetadataBytes(
+                ScopeTicketHelper.nameToBytes(staticTableName),
+                io.deephaven.extensions.barrage.BarrageSnapshotOptions.builder().build());
+
+        try (FlightClient.ExchangeReaderWriter erw = flightClient.doExchange(FlightDescriptor.command(magic));
+                final RootAllocator allocator = new RootAllocator(Integer.MAX_VALUE)) {
+            for (int ii = 0; ii < 2; ++ii) {
+                final ArrowBuf data = allocator.buffer(msg.length);
+                data.writeBytes(msg);
+                erw.getWriter().putMetadata(data);
+            }
+            erw.getWriter().completed();
+
+            final FlightRuntimeException exception = assertThrows(FlightRuntimeException.class, () -> {
+                // the first snapshot's data may arrive before the error closes the stream
+                while (erw.getReader().next()) {
+                }
+            });
+            assertEquals(FlightStatusCode.INVALID_ARGUMENT, exception.status().code());
+            assertTrue(exception.getMessage(), exception.getMessage().contains("only one BarrageSnapshotRequest"));
+        }
+
+        // the server still serves a snapshot on a new stream
+        try (FlightClient.ExchangeReaderWriter erw = flightClient.doExchange(FlightDescriptor.command(magic));
+                final RootAllocator allocator = new RootAllocator(Integer.MAX_VALUE)) {
+            final ArrowBuf data = allocator.buffer(msg.length);
+            data.writeBytes(msg);
+            erw.getWriter().putMetadata(data);
+            erw.getWriter().completed();
+
+            int totalRowCount = 0;
+            while (erw.getReader().next()) {
+                totalRowCount += erw.getReader().getRoot().getRowCount();
             }
             assertEquals(table.size(), totalRowCount);
         }

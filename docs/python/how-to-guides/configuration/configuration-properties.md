@@ -130,18 +130,20 @@ Docker images set the following environment variables by default. The first thre
 
 These properties control the core server behavior.
 
-| Property                     | Description                                                                                                                       | Default                       |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `http.host`                  | Network interface to bind to (IP address or hostname)                                                                             | All interfaces                |
-| `http.port`                  | Port the server listens on. Defaults to `443` when `ssl.identity.type` is set, which turns on [SSL](#ssltls-configuration).       | `10000`                       |
-| `http.targetUrl`             | User-accessible target URL (useful behind proxies)                                                                                | Auto-computed from host/port  |
-| `http.session.durationMs`    | Session duration in milliseconds                                                                                                  | `300000` (5 minutes)          |
-| `storage.path`               | Root directory for the web UI's notebooks and layouts                                                                             | `<deephaven.dataDir>/storage` |
-| `deephaven.console.type`     | Script language for the server's console session: `python` or `groovy`. The language must be installed.                           | `python`                      |
-| `grpc.maxInboundMessageSize` | Maximum size in bytes of a gRPC message the server accepts from a client                                                          | `104857600` (100 MiB)         |
-| `scheduler.poolSize`         | Size of the scheduler thread pool                                                                                                 | `4`                           |
-| `proxy.hint`                 | Hint that the server runs behind a proxy. When `true`, `http.websockets` defaults to `none` and `http.http1` defaults to `false`. | Not set                       |
-| `shutdown.timeoutMs`         | Milliseconds to wait for graceful shutdown                                                                                        | `10000`                       |
+| Property                                  | Description                                                                                                                                            | Default                       |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- |
+| `http.host`                               | Network interface to bind to (IP address or hostname)                                                                                                  | All interfaces                |
+| `http.port`                               | Port the server listens on. Defaults to `443` when `ssl.identity.type` is set, which turns on [SSL](#ssltls-configuration).                            | `10000`                       |
+| `http.targetUrl`                          | User-accessible target URL (useful behind proxies)                                                                                                     | Auto-computed from host/port  |
+| `http.session.durationMs`                 | Session duration in milliseconds                                                                                                                       | `300000` (5 minutes)          |
+| `storage.path`                            | Root directory for the web UI's notebooks and layouts                                                                                                  | `<deephaven.dataDir>/storage` |
+| `deephaven.console.type`                  | Script language for the server's console session: `python` or `groovy`. The language must be installed.                                                | `python`                      |
+| `grpc.maxInboundMessageSize`              | Maximum size in bytes of a gRPC message the server accepts from a client                                                                               | `104857600` (100 MiB)         |
+| `scheduler.poolSize`                      | Size of the scheduler thread pool                                                                                                                      | `4`                           |
+| `scheduler.concurrentDedicatedChunkPools` | Whether each scheduler thread pool thread has a [dedicated chunk pool](../../conceptual/periodic-update-graph-configuration.md#dedicatedchunkpools)    | `true`                        |
+| `scheduler.serialDedicatedChunkPools`     | Whether the scheduler's single serial thread has a [dedicated chunk pool](../../conceptual/periodic-update-graph-configuration.md#dedicatedchunkpools) | `true`                        |
+| `proxy.hint`                              | Hint that the server runs behind a proxy. When `true`, `http.websockets` defaults to `none` and `http.http1` defaults to `false`.                      | Not set                       |
+| `shutdown.timeoutMs`                      | Milliseconds to wait for graceful shutdown                                                                                                             | `10000`                       |
 
 ### Session initialization scripts
 
@@ -248,21 +250,39 @@ These properties configure the Deephaven web UI defaults.
 
 ## Formula validation
 
-These properties configure validation of the query formulas that clients send over gRPC. See [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration) for details.
+These properties configure validation of the query formulas that clients send over gRPC. See [Formula validation configuration](../../conceptual/formula-validation-configuration.md) for details.
 
 | Property                                     | Description                                                                                                                                                                                                                      | Default                        |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
 | `ColumnExpressionValidator`                  | Validator type: `parsed` or `method_name`                                                                                                                                                                                        | `parsed`                       |
-| `ColumnExpressionValidator.allowedMethods.*` | Used by the `parsed` validator. Patterns that name the methods that formulas may call. See [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration) for the pattern syntax.    | Set in `dh-defaults.prop`      |
+| `ColumnExpressionValidator.allowedMethods.*` | Used by the `parsed` validator. Patterns that name the methods that formulas may call. See [Formula validation configuration](../../conceptual/formula-validation-configuration.md) for the pattern syntax.                      | Set in `dh-defaults.prop`      |
 | `ColumnExpressionValidator.annotationSets.*` | Used by the `parsed` validator. Annotation sets of methods that formulas may call. The server combines the values of every property with this prefix. `ColumnExpressionValidator.annotationSets.default` sets the default value. | `base,vector,function_library` |
 
 ## Engine configuration
 
-These properties configure the query engine: its update cycle, calendar and time zone, and performance monitoring. The [Periodic Update Graph](../../conceptual/periodic-update-graph-configuration.md) recomputes [ticking tables](../../conceptual/table-types.md) in repeating refresh cycles. Its guide explains how the cycle duration affects updates.
+These properties configure the query engine: its update cycle, aggregations, calendar and time zone, and performance monitoring. The [Periodic Update Graph](../../conceptual/periodic-update-graph-configuration.md) recomputes [ticking tables](../../conceptual/table-types.md) in repeating refresh cycles. Its guide explains how the cycle duration affects updates.
 
 | Property                                        | Description                                                                                                                    | Default |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `PeriodicUpdateGraph.targetCycleDurationMillis` | Target cycle duration for the [Periodic Update Graph](../../conceptual/periodic-update-graph-configuration.md) in milliseconds | `1000`  |
+
+### Aggregations
+
+These properties set how aggregations treat NaN values when the aggregation does not explicitly set `ignore_nan`. When a property is `false`, a group that contains any NaN value returns NaN. When a property is `true`, NaN values are treated like null values. A value set on an individual aggregation overrides the property. See [Null, NaN, and infinity values](../null-inf-nan.md#aggregations) for examples.
+
+| Property                                   | Description                                                                                                                                                                                                                                                                                                                                                                                | Default |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `AggregationProcessor.minMaxIgnoreNaN`     | Whether minimum and maximum aggregations ignore NaN values, including [`agg.min_`](../../reference/table-operations/group-and-aggregate/AggMin.md), [`agg.max_`](../../reference/table-operations/group-and-aggregate/AggMax.md), [`min_by`](../../reference/table-operations/group-and-aggregate/minBy.md), and [`max_by`](../../reference/table-operations/group-and-aggregate/maxBy.md) | `false` |
+| `AggregationProcessor.percentileIgnoreNaN` | Whether median and percentile aggregations ignore NaN values, including [`agg.median`](../../reference/table-operations/group-and-aggregate/AggMed.md), [`agg.pct`](../../reference/table-operations/group-and-aggregate/AggPct.md), and [`median_by`](../../reference/table-operations/group-and-aggregate/medianBy.md)                                                                   | `false` |
+
+### Parquet reads
+
+When a query reads only a few scattered rows of a Parquet page, Deephaven decodes just those rows and caches their values, rather than decoding and caching the whole page. Array, vector, and nested columns, and single-row reads, always use whole pages, and a contiguous range of rows counts as dense. These properties tune this behavior.
+
+| Property                                             | Description                                                                                                                                                                                                                                      | Default |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `ColumnChunkPageStore.sparseReadMaxDensity`          | Largest fraction of the rows in a read's range on a page that the read decodes sparsely; a page is decoded whole once its cached values would cover more than this fraction of its rows. `0` disables sparse reads and restores whole-page reads | `0.125` |
+| `ColumnChunkPageStore.sparseMissesBeforeFullCaching` | Number of times a page can be read sparsely for rows it has not cached; the next such read decodes and caches the whole page. Evicting the page from memory restarts the count                                                                   | `2`     |
 
 ### Calendar and time zone
 
@@ -282,6 +302,15 @@ This property sets how often the server writes update performance reports to the
 | Property                                        | Description                                 | Default |
 | ----------------------------------------------- | ------------------------------------------- | ------- |
 | `UpdatePerformanceTracker.reportIntervalMillis` | Performance report interval in milliseconds | `60000` |
+
+### Barrage encoding
+
+These properties control whether the server picks run-end or dictionary encoding for columns of tables it exports without a schema annotation. See [Barrage schema annotation](../data-import-export/barrage-schema.md#encoding-auto-detection) for details.
+
+| Property                                   | Description                                                                                                                                                                                                   | Default                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `BarrageUtil.ree.autoDetectEnabled`        | Let the server run-end encode exported columns of tables that have no [`BarrageSchema`](/core/javadoc/io/deephaven/engine/table/Table.html#BARRAGE_SCHEMA_ATTRIBUTE) attribute                                | `true` (starting in 43.0) |
+| `BarrageUtil.dictionary.autoDetectEnabled` | Let the server dictionary encode exported `String` and other `Object` columns of tables that have no [`BarrageSchema`](/core/javadoc/io/deephaven/engine/table/Table.html#BARRAGE_SCHEMA_ATTRIBUTE) attribute | `true` (starting in 43.0) |
 
 ## Complete example
 
@@ -321,7 +350,7 @@ PeriodicUpdateGraph.targetCycleDurationMillis=100
 ## Related documentation
 
 - [Periodic Update Graph configuration](../../conceptual/periodic-update-graph-configuration.md)
-- [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration)
+- [Formula validation configuration](../../conceptual/formula-validation-configuration.md)
 - [Table types](../../conceptual/table-types.md)
 - [Deephaven configuration files](./config-file.md)
 - [Configure the Docker application](./docker-application.md)
@@ -329,9 +358,11 @@ PeriodicUpdateGraph.targetCycleDurationMillis=100
 - [Install and run Deephaven with pip](../../getting-started/pip-install.md)
 - [Configure and adjust heap size](../heap-size.md)
 - [Work with calendars](../business-calendar.md)
+- [Null, NaN, and infinity values](../null-inf-nan.md)
 - [How to use Deephaven's performance tables for system monitoring](../performance/performance-tables.md)
 - [Pre-shared key authentication](../authentication/auth-psk.md)
 - [Anonymous authentication](../authentication/auth-anon.md)
+- [Barrage schema annotation](../data-import-export/barrage-schema.md)
 - [mTLS authentication](../authentication/auth-mtls.md)
 - [Keycloak/OIDC authentication](../authentication/auth-keycloak.md)
 - [SQL-backed username/password authentication](../authentication/auth-uname-pw.md)

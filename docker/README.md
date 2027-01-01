@@ -2,12 +2,12 @@
 
 ## docker-server-slim
 
-The `docker-server-slim` project produces the image `deephaven/server-slim-netty:local-build`.
+The `docker-server-slim` project produces the image `dh.invalid/deephaven/server-slim-netty:local-build`.
 
 ## docker-server
 
 The `docker-server` project produces the images:
-* `deephaven/server-netty:local-build`
+* `dh.invalid/deephaven/server-netty:local-build`
 
 When the `server-base` registry image is updated, the requirements.txt files
 (`docker/server/src/main/server-netty/requirements.txt` and `docker/server-jetty/src/main/server-jetty/requirements.txt`)
@@ -25,7 +25,7 @@ docker run --rm "$(./gradlew -q docker-server-base:showImageId)" \
 
 ## runtime-base
 
-The `docker-runtime-base` project produces the image `deephaven/runtime-base:local-build`.
+The `docker-runtime-base` project produces the image `dh.invalid/deephaven/runtime-base:local-build`.
 
 ## Docker Registry
 
@@ -136,7 +136,7 @@ relevant tasks locally before pushing.
 | `go`                                      |                                                                                                                                                                      | `:go:testGoClient`                                                                                                                                    |
 | `node`                                    | `proto/raw-js-openapi` pins the exact node / npm versions in `package.json` and `package-lock.json` `engines`, with `engine-strict=true`; update them to match the image | `:proto:raw-js-openapi:webpackSources`, `:web-client-api:types:typedoc`, `:web-client-ui:ui`                                                          |
 | `python`                                  |                                                                                                                                                                      | `:py-server:buildWheel`, `:py-client:buildWheel`, `:py-embedded-server:buildWheel`, `:py-client:testPyClient` |
-| `protoc-base`                             | Generated code may change; regenerate the checked-in code with `:py-client:updateProtobuf` and `:go:updateProtobuf`                                                   | `:go:compareProtobuf`, `:py-client:compareProtobuf`, `:py-client:testPyClient`                                                                        |
+| `protoc-base`                             | Generated code may change; regenerate the checked-in code with `:py-client:updateProtobuf` and `:go:updateProtobuf`. Raise the `grpcio` and `protobuf` minimums in `py/client/setup.py` to the versions it was generated with                                                  | `:go:compareProtobuf`, `:py-client:compareProtobuf`, `:py-client:testPyClient`                                                                        |
 | `cpp-clients-multi-base`                  | Sync `cpp-client/build-dependencies.sh` with `/opt/deephaven/build-dependencies.sh` from the image                                                                   | `:cpp-client:testCppClient`                                                                                                                           |
 | `manylinux2014_x86_64`                    |                                                                                                                                                                      | `:py-client-ticking:syncWheels` (builds the wheels for every python version), `:py-client-ticking:testCPythonClientTicking-3.12-fedora` |
 | `fedora`                                  |                                                                                                                                                                      | `:py-client-ticking:testCPythonClientTicking-<version>-fedora`, for `<version>` in 3.10 - 3.13                                                        |

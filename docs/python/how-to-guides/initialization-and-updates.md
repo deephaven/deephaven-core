@@ -150,7 +150,7 @@ first_ts_py = dhpd.to_pandas(first_ts).iloc[0, 0]
 
 ### When not to use `await_update`
 
-- **In listeners** — Listeners already receive data when it's ready, and calling `await_update` from a listener stalls the update cycle the listener runs in.
+- **In listeners** — Listeners already receive data when it's ready, and a listener that calls [`await_update`](../reference/table-operations/table-listeners/await-update.md) raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
 - **For continuous processing** — Use table operations or listeners instead.
 - **In the console** — Console code runs interactively. Wait for data to arrive, then run the next command.
 
@@ -525,3 +525,4 @@ def extract_then_process():
 - [Synchronization and locking](../conceptual/query-engine/engine-locking.md) — Advanced locking mechanisms
 - [Table types](../conceptual/table-types.md) — Static vs refreshing tables
 - [Reduce update frequency](./performance/reduce-update-frequency.md) — Optimize update processing
+- [`await_update`](../reference/table-operations/table-listeners/await-update.md) — Block until a table updates

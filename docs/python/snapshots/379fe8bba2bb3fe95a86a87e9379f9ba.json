@@ -1,0 +1,1 @@
+{"file":"reference/data-import-export/Kafka/consume.md","objects":{"result":{"type":"Table","data":{"columns":[{"name":"KafkaOffset","type":"long"},{"name":"KafkaTimestamp","type":"java.time.Instant"},{"name":"Price","type":"double"}],"rows":[]}}}}

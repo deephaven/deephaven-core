@@ -57,6 +57,7 @@ public class SsmChunkedPercentileOperator implements IterativeChunkedAggregation
     private final Supplier<SegmentedSortedMultiSet> ssmFactory;
     private final ChunkType chunkType;
     private final PercentileTypeHelper percentileTypeHelper;
+    private final boolean ignoreNaN;
 
     /**
      * The values added to each destination since its staged values were last applied, or null if there are none.
@@ -81,12 +82,15 @@ public class SsmChunkedPercentileOperator implements IterativeChunkedAggregation
      *        types ignore it
      * @param percentile the percentile to compute
      * @param averageEvenlyDivided see {@link io.deephaven.api.agg.spec.AggSpecPercentile#averageEvenlyDivided()}
+     * @param ignoreNaN true to leave NaN values out of the sets, as null values are; false for any NaN value to make
+     *        the result NaN. Only applies to float and double values.
      * @param addOnly whether the operator only receives additions
      * @param name the name of the result column
      */
     public SsmChunkedPercentileOperator(Class<?> type, boolean equalsConsistent, double percentile,
-            boolean averageEvenlyDivided, boolean addOnly, String name) {
+            boolean averageEvenlyDivided, boolean ignoreNaN, boolean addOnly, String name) {
         this.name = name;
+        this.ignoreNaN = ignoreNaN;
         this.ssms = new ObjectArraySource<>(SegmentedSortedMultiSet.class);
         final boolean isInstant = type == Instant.class;
         if (isInstant) {
@@ -382,15 +386,15 @@ public class SsmChunkedPercentileOperator implements IterativeChunkedAggregation
         final SegmentedSortedMultiSet ssmLo = ssmLoForSlot(destination);
         final SegmentedSortedMultiSet ssmHi = ssmHiForSlot(destination);
         try {
-            // Count NaN, but not NULL values
+            // Never count NULL values; count NaN values unless the operator ignores NaN
             final WritableIntChunk<ChunkLengths> removeCounts =
                     removes == null ? null : context.removeCounts(removes.size());
             if (removes != null) {
-                compactAndCountKernel.compactAndCount(removes, removeCounts, false, true);
+                compactAndCountKernel.compactAndCount(removes, removeCounts, false, !ignoreNaN);
             }
             final WritableIntChunk<ChunkLengths> addCounts = adds == null ? null : context.addCounts(adds.size());
             if (adds != null) {
-                compactAndCountKernel.compactAndCount(adds, addCounts, false, true);
+                compactAndCountKernel.compactAndCount(adds, addCounts, false, !ignoreNaN);
             }
             if (removes != null && adds != null) {
                 netChangeKernel.net(removes, removeCounts, adds, addCounts);
@@ -500,14 +504,14 @@ public class SsmChunkedPercentileOperator implements IterativeChunkedAggregation
         final long slot = destination * 2 + hi;
         SegmentedSortedMultiSet ssm = ssms.getUnsafe(slot);
         if (ssm == null) {
-            ssms.set(slot, ssm = ssmFactory.get());
+            ssms.getAndSetUnsafe(slot, ssm = ssmFactory.get());
         }
         return ssm;
     }
 
     private void clearSsm(long destination, int hi) {
         final long slot = destination * 2 + hi;
-        ssms.set(slot, null);
+        ssms.getAndSetUnsafe(slot, null);
     }
 
     @Override

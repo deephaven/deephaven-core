@@ -2,11 +2,11 @@
 title: secondsToMicros
 ---
 
-`secondsToMicros` returns the number of microseconds equivalent to the specified `seconds` value.
+`secondsToMicros` converts a number of seconds to microseconds.
 
 ## Syntax
 
-```
+```groovy syntax
 secondsToMicros(seconds)
 ```
 
@@ -15,24 +15,45 @@ secondsToMicros(seconds)
 <ParamTable>
 <Param name="seconds" type="long">
 
-The amount of seconds to convert to microseconds.
+The number of seconds to convert to microseconds.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-The equivalent number of microseconds to the specified `seconds` value. Null input values will return `NULL_LONG`.
+The number of microseconds as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if the input is [`NULL_LONG`](../../query-language/types/nulls.md).
+
+Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if the input is more than about 292,000 years in either direction, because the result does not fit in a `long`.
 
 ## Examples
 
-```groovy order=:log
-seconds = 132
+The following example converts a number of seconds to microseconds.
 
-println secondsToMicros(seconds)
+```groovy order=:log
+println secondsToMicros(132)
+```
+
+The following example uses `secondsToMicros` in a [query string](../../../how-to-guides/query-string-overview.md) to convert a column of seconds to microseconds.
+
+```groovy order=source
+source = emptyTable(4).update(
+    "Seconds = ii * 5",
+    "Micros = secondsToMicros(Seconds)"
+)
 ```
 
 ## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#secondsToMicros(long))
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time type](../../query-language/types/date-time.md)
+- [Nulls](../../query-language/types/nulls.md)
+- [`microsToSeconds`](./microsToSeconds.md)
+- [`secondsToNanos`](./secondsToNanos.md)
+- [`secondsToMillis`](./secondsToMillis.md)
+- [`nanosToMicros`](./nanosToMicros.md)
+- [`millisToMicros`](./millisToMicros.md)
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
+- [`update`](../../table-operations/select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/time/DateTimeUtils.html#secondsToMicros(long))

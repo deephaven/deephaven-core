@@ -36,7 +36,8 @@ public final class IcebergTools {
      * {@code "org.apache.iceberg.aws.glue.GlueCatalog")}. Choices for {@value CatalogUtil#ICEBERG_CATALOG_TYPE} include
      * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_HIVE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_HADOOP},
      * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_REST}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_GLUE},
-     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_NESSIE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_JDBC}.</li>
+     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_NESSIE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_JDBC},
+     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_BIGQUERY}.</li>
      * </ul>
      * <p>
      * Other common properties include:
@@ -45,8 +46,8 @@ public final class IcebergTools {
      * <li>{@value CatalogProperties#URI} - the URI of the catalog.</li>
      * <li>{@value CatalogProperties#WAREHOUSE_LOCATION} - the location of the data warehouse.</li>
      * <li>{@code "client.region"} - the region of the AWS client.</li>
-     * <li>{@code "s3.access-key-id"} - the S3 access key for reading files.</li>
-     * <li>{@code "s3.secret-access-key"} - the S3 secret access key for reading files.</li>
+     * <li>{@code "s3.access-key-id"} - the S3 access key for reading and writing files.</li>
+     * <li>{@code "s3.secret-access-key"} - the S3 secret access key for reading and writing files.</li>
      * <li>{@code "s3.endpoint"} - the S3 endpoint to connect to.</li>
      * </ul>
      * <p>
@@ -79,7 +80,8 @@ public final class IcebergTools {
      * {@code "org.apache.iceberg.aws.glue.GlueCatalog")}. Choices for {@value CatalogUtil#ICEBERG_CATALOG_TYPE} include
      * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_HIVE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_HADOOP},
      * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_REST}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_GLUE},
-     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_NESSIE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_JDBC}.</li>
+     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_NESSIE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_JDBC},
+     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_BIGQUERY}.</li>
      * </ul>
      * <p>
      * Other common properties include:
@@ -88,8 +90,8 @@ public final class IcebergTools {
      * <li>{@value CatalogProperties#URI} - the URI of the catalog.</li>
      * <li>{@value CatalogProperties#WAREHOUSE_LOCATION} - the location of the data warehouse.</li>
      * <li>{@code "client.region"} - the region of the AWS client.</li>
-     * <li>{@code "s3.access-key-id"} - the S3 access key for reading files.</li>
-     * <li>{@code "s3.secret-access-key"} - the S3 secret access key for reading files.</li>
+     * <li>{@code "s3.access-key-id"} - the S3 access key for reading and writing files.</li>
+     * <li>{@code "s3.secret-access-key"} - the S3 secret access key for reading and writing files.</li>
      * <li>{@code "s3.endpoint"} - the S3 endpoint to connect to.</li>
      * </ul>
      * <p>
@@ -130,7 +132,8 @@ public final class IcebergTools {
      * {@code "org.apache.iceberg.aws.glue.GlueCatalog")}. Choices for {@value CatalogUtil#ICEBERG_CATALOG_TYPE} include
      * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_HIVE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_HADOOP},
      * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_REST}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_GLUE},
-     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_NESSIE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_JDBC}.</li>
+     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_NESSIE}, {@value CatalogUtil#ICEBERG_CATALOG_TYPE_JDBC},
+     * {@value CatalogUtil#ICEBERG_CATALOG_TYPE_BIGQUERY}.</li>
      * </ul>
      * <p>
      * Other common properties include:
@@ -139,8 +142,8 @@ public final class IcebergTools {
      * <li>{@value CatalogProperties#URI} - the URI of the catalog.</li>
      * <li>{@value CatalogProperties#WAREHOUSE_LOCATION} - the location of the data warehouse.</li>
      * <li>{@code "client.region"} - the region of the AWS client.</li>
-     * <li>{@code "s3.access-key-id"} - the S3 access key for reading files.</li>
-     * <li>{@code "s3.secret-access-key"} - the S3 secret access key for reading files.</li>
+     * <li>{@code "s3.access-key-id"} - the S3 access key for reading and writing files.</li>
+     * <li>{@code "s3.secret-access-key"} - the S3 secret access key for reading and writing files.</li>
      * <li>{@code "s3.endpoint"} - the S3 endpoint to connect to.</li>
      * </ul>
      * <p>

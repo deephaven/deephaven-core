@@ -5,6 +5,7 @@ package io.deephaven.engine.table.impl;
 
 import io.deephaven.api.ColumnName;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.table.*;
@@ -20,6 +21,7 @@ import io.deephaven.engine.testutil.generator.IntGenerator;
 import io.deephaven.engine.testutil.generator.UniqueIntGenerator;
 import io.deephaven.engine.testutil.sources.IntTestSource;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
+import io.deephaven.engine.util.ColumnFormatting;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.util.SafeCloseable;
@@ -44,6 +46,7 @@ import static io.deephaven.engine.testutil.HierarchicalTableTestTools.snapshotTo
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.*;
 import static io.deephaven.util.QueryConstants.NULL_INT;
+import static io.deephaven.util.QueryConstants.NULL_LONG;
 import static org.junit.Assert.*;
 
 @Category(OutOfBandTest.class)
@@ -99,6 +102,50 @@ public class TestTreeTable extends RefreshingTableTestCase {
     }
 
     @Test
+    public void testTreeKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final Table source = makeLockEscalationSource();
+        probe.arm(2);
+        // groups the source by Parent, then makes the source row lookup by ID
+        source.tree("ID", "Parent");
+        probe.assertLockKept(1);
+    }
+
+    @Test
+    public void testTreeFilterKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final TreeTable tree = makeLockEscalationSource().tree("ID", "Parent");
+        probe.arm(3);
+        // filters the source, then groups the filtered source by Parent
+        tree.withFilter(WhereFilterFactory.getExpression("lockProbe.filter(3, Value)"));
+        probe.assertLockKept(2);
+    }
+
+    @Test
+    public void testTreeRebaseKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final TreeTable tree = makeLockEscalationSource().tree("ID", "Parent");
+        final Table newSource = makeLockEscalationSource();
+        probe.arm(2);
+        tree.rebase(newSource);
+        probe.assertLockKept(1);
+    }
+
+    private static LockEscalationProbe makeLockEscalationProbe() {
+        final LockEscalationProbe probe = new LockEscalationProbe();
+        QueryScope.addParam("lockProbe", probe);
+        return probe;
+    }
+
+    private static Table makeLockEscalationSource() {
+        return testRefreshingTable(
+                longCol("IDRaw", 1, 2, 3, 4),
+                longCol("ParentRaw", NULL_LONG, 1, 1, 2),
+                intCol("Value", 10, 20, 30, 40))
+                .updateView("ID = lockProbe.call(1, IDRaw)", "Parent = lockProbe.call(2, ParentRaw)");
+    }
+
+    @Test
     public void testFilterRejectsCrossRowDependencies() {
         // a node-level filter reads the rows of one node, and the source-level filter refilters only the rows that the
         // source adds or modifies, so a tree filter may not depend on other rows
@@ -117,6 +164,53 @@ public class TestTreeTable extends RefreshingTableTestCase {
         // a filter that decides each row alone keeps the matching rows and their ancestors
         assertTableEquals(source.where("ID in 1, 2, 4"),
                 tree.withFilter(WhereFilterFactory.getExpression("ID == 4")).getSource());
+    }
+
+    @Test
+    public void testAccumulatedFormats() {
+        final Table source = TableTools.newTable(intCol("ID", 1, 2, 3),
+                intCol("Parent", NULL_INT, 1, 1),
+                intCol("Sentinel", 101, 102, 103));
+
+        final TreeTable tree1 = source.tree("ID", "Parent");
+        final TreeTable tree2 = tree1.withNodeOperations(
+                tree1.makeNodeOperationsRecorder().formatColumns("Sentinel = Sentinel > 101 ? `RED` : `GREEN`"));
+        final TreeTable tree3 = tree2.withNodeOperations(
+                tree2.makeNodeOperationsRecorder().formatColumns("ID = Decimal(`0`)"));
+
+        assertTrue(tree3.getNodeDefinition().getColumnNameSet().containsAll(List.of(
+                ColumnFormatting.getStyleFormatColumn("Sentinel"),
+                ColumnFormatting.getNumberFormatColumn("ID"))));
+
+        // a recorder that adds a column and then sorts still applies to the table it was made from
+        final TreeTable tree4 = tree3.withNodeOperations(tree3.makeNodeOperationsRecorder()
+                .formatColumns("Parent = `RED`")
+                .sortDescending("Sentinel"));
+        assertTrue(tree4.getNodeDefinition().getColumnNameSet()
+                .contains(ColumnFormatting.getStyleFormatColumn("Parent")));
+
+        // a recorder made from a node definition without the first format does not apply to tree2
+        Assert.assertThrows(IllegalArgumentException.class, () -> tree2.withNodeOperations(
+                tree1.makeNodeOperationsRecorder().formatColumns("ID = Decimal(`0`)")));
+        // nor does one made from tree2 apply to tree1, which has no node operations yet
+        Assert.assertThrows(IllegalArgumentException.class, () -> tree1.withNodeOperations(
+                tree2.makeNodeOperationsRecorder().sortDescending("Sentinel")));
+    }
+
+    @Test
+    public void testFormatsRejectCrossRowDependencies() {
+        final Table source = TableTools.newTable(intCol("ID", 1, 2, 3),
+                intCol("Parent", NULL_INT, 1, 1),
+                intCol("Sentinel", 101, 102, 103));
+        final TreeTable tree = source.tree("ID", "Parent");
+        for (final String format : List.of(
+                "Sentinel = ii > 0 ? `RED` : `GREEN`",
+                "Sentinel = Sentinel_[i - 1] > 101 ? `RED` : `GREEN`",
+                "Sentinel = Sentinel_.size() > 1 ? `RED` : `GREEN`")) {
+            final IllegalArgumentException ex = Assert.assertThrows(IllegalArgumentException.class,
+                    () -> tree.makeNodeOperationsRecorder().formatColumns(format));
+            assertTrue(ex.getMessage(), ex.getMessage().contains("cross-row dependencies"));
+        }
     }
 
     @Test

@@ -114,25 +114,33 @@ class AggSpecBuilder implements io.deephaven.api.agg.spec.AggSpec.Visitor {
 
     @Override
     public void visit(io.deephaven.api.agg.spec.AggSpecMax max) {
-        out = spec(Builder::setMax, AggSpecMax.newBuilder());
+        final AggSpecMax.Builder builder = AggSpecMax.newBuilder();
+        max.ignoreNaN().ifPresent(builder::setIgnoreNan);
+        out = spec(Builder::setMax, builder);
     }
 
     @Override
     public void visit(io.deephaven.api.agg.spec.AggSpecMedian median) {
-        out = spec(Builder::setMedian, AggSpecMedian.newBuilder()
-                .setAverageEvenlyDivided(median.averageEvenlyDivided()));
+        final AggSpecMedian.Builder builder = AggSpecMedian.newBuilder()
+                .setAverageEvenlyDivided(median.averageEvenlyDivided());
+        median.ignoreNaN().ifPresent(builder::setIgnoreNan);
+        out = spec(Builder::setMedian, builder);
     }
 
     @Override
     public void visit(io.deephaven.api.agg.spec.AggSpecMin min) {
-        out = spec(Builder::setMin, AggSpecMin.newBuilder());
+        final AggSpecMin.Builder builder = AggSpecMin.newBuilder();
+        min.ignoreNaN().ifPresent(builder::setIgnoreNan);
+        out = spec(Builder::setMin, builder);
     }
 
     @Override
     public void visit(io.deephaven.api.agg.spec.AggSpecPercentile pct) {
-        out = spec(Builder::setPercentile, AggSpecPercentile.newBuilder()
+        final AggSpecPercentile.Builder builder = AggSpecPercentile.newBuilder()
                 .setPercentile(pct.percentile())
-                .setAverageEvenlyDivided(pct.averageEvenlyDivided()));
+                .setAverageEvenlyDivided(pct.averageEvenlyDivided());
+        pct.ignoreNaN().ifPresent(builder::setIgnoreNan);
+        out = spec(Builder::setPercentile, builder);
     }
 
     private static AggSpecSortedColumn adapt(SortColumn sortColumn) {

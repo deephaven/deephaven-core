@@ -46,6 +46,12 @@ public final class ObjectValueTracker<T extends Comparable<T>> extends ValueTrac
     }
 
     @Override
+    protected void clearValues(final int offset) {
+        setMinValue(offset, null);
+        setMaxValue(offset, null);
+    }
+
+    @Override
     public void append(int offset, long rowKey, Chunk<? extends Values> valuesChunk, int indexInChunk,
             @Nullable WritableRowSet nulls) {
         final T val = valuesChunk.<T>asObjectChunk().get(indexInChunk);
@@ -59,7 +65,7 @@ public final class ObjectValueTracker<T extends Comparable<T>> extends ValueTrac
         // if max and min indexes are null, then this is the first non-null value, so we always want it
         final boolean first = maxIndex(offset) == QueryConstants.NULL_LONG;
         Assert.eq(first, "first", minIndex(offset) == QueryConstants.NULL_LONG,
-                "minIndex(" + offset + ") == QueryConstants.NULL_LONG");
+                "minIndex(offset) == QueryConstants.NULL_LONG");
 
         if (first || val.compareTo(maxValue(offset)) > 0) {
             setMaxValue(offset, val);
@@ -80,24 +86,22 @@ public final class ObjectValueTracker<T extends Comparable<T>> extends ValueTrac
         if (val == null) {
             if (nulls != null) {
                 nulls.insert(rowKey);
-            } else {
-                // whether or not we are tracking nulls, if the row was our max/min, mark the row key as garbage and the
-                // value as invalid
-                if (rowKey == maxIndex(offset)) {
-                    maxValueValid(offset, false);
-                    setMaxIndex(offset, QueryConstants.NULL_LONG);
-                }
-                if (rowKey == minIndex(offset)) {
-                    minValueValid(offset, false);
-                    setMinIndex(offset, QueryConstants.NULL_LONG);
-                }
+            }
+            // whether or not we are tracking nulls, if the row was our max/min, mark the value as invalid so we can
+            // rescan
+            if (rowKey == maxIndex(offset)) {
+                maxValueValid(offset, false);
+            }
+            if (rowKey == minIndex(offset)) {
+                minValueValid(offset, false);
             }
         } else {
             if (nulls != null) {
                 nulls.remove(rowKey);
             }
 
-            if (rowKey == maxIndex(offset)) {
+            final long maxIndex = maxIndex(offset);
+            if (rowKey == maxIndex) {
                 if (val.compareTo(maxValue(offset)) >= 0) {
                     // This is still the max, but update the value
                     setMaxValue(offset, val);
@@ -108,21 +112,24 @@ public final class ObjectValueTracker<T extends Comparable<T>> extends ValueTrac
                     maxValueValid(offset, false);
                 }
             } else {
-                if (val.compareTo(maxValue(offset)) > 0) {
+                // if the old value was null, or the new val is bigger than before
+                if (maxIndex == QueryConstants.NULL_LONG || val.compareTo(maxValue(offset)) > 0) {
                     // this is the new max
                     setMaxValue(offset, val);
                     setMaxIndex(offset, rowKey);
                     maxValueValid(offset, true);
                 }
             }
-            if (rowKey == minIndex(offset)) {
+            final long minIndex = minIndex(offset);
+            if (rowKey == minIndex) {
                 if (val.compareTo(minValue(offset)) <= 0) {
                     setMinValue(offset, val);
                 } else {
                     minValueValid(offset, false);
                 }
             } else {
-                if (val.compareTo(minValue(offset)) < 0) {
+                // if the old value was null, or the new val is smaller than before
+                if (minIndex == QueryConstants.NULL_LONG || val.compareTo(minValue(offset)) < 0) {
                     setMinValue(offset, val);
                     setMinIndex(offset, rowKey);
                     minValueValid(offset, true);
@@ -149,13 +156,11 @@ public final class ObjectValueTracker<T extends Comparable<T>> extends ValueTrac
 
         if (maxIndex(offset) == rowKey) {
             Assert.eq(val.compareTo(maxValue(offset)), "val.compareTo(maxValue(offset))", 0, "0");
-            Assert.eq(val, "val", maxValue(offset), "maxValue(offset)");
         } else {
             Assert.leq(val.compareTo(maxValue(offset)), "val.compareTo(maxValue(offset))", 0, "0");
         }
         if (minIndex(offset) == rowKey) {
             Assert.eq(val.compareTo(minValue(offset)), "val.compareTo(minValue(offset))", 0, "0");
-            Assert.eq(val, "val", minValue(offset), "minValue(offset)");
         } else {
             Assert.geq(val.compareTo(minValue(offset)), "val.compareTo(minValue(offset))", 0, "0");
         }
