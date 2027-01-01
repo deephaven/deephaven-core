@@ -46,6 +46,7 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1182,6 +1183,62 @@ public class TestColumnExpressionValidator {
             if (!seen.equals(List.of("T == \"x\"")) || !outcome.equals(expected)) {
                 mismatches.add(named.getKey() + ": validator saw " + seen + ", " + outcome + "; expected [T == \"x\"], "
                         + expected);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * A match or range filter whose value converts compiles nothing, so the validator must not compile its failover
+     * either: that formula may not compile at all, and the empty allowlists reject any formula that does.
+     */
+    @Test
+    public void testConvertingFilterFailoverIsNotValidated() {
+        final Table input = TableTools.emptyTable(1).update("Flag = true", "Sym = `AAPL`");
+        final Map<String, Long> filters = new LinkedHashMap<>();
+        filters.put("Flag == True", 1L);
+        filters.put("Sym == 'AAPL'", 1L);
+        filters.put("Sym == \"C:\\data\"", 0L);
+        filters.put("Sym == `AAPL`", 1L);
+        filters.put("Sym < `B`", 1L);
+
+        final List<String> mismatches = new ArrayList<>();
+        for (final Map.Entry<String, Long> filter : filters.entrySet()) {
+            final long size = input.where(filter.getKey()).size();
+            if (size != filter.getValue()) {
+                mismatches.add(filter.getKey() + ": where selected " + size + " rows, expected " + filter.getValue());
+            }
+        }
+        final List<Map.Entry<String, ColumnExpressionValidator>> validators = List.of(
+                Map.entry("method_name", new MethodNameColumnExpressionValidator()),
+                Map.entry("method_name empty", new MethodNameColumnExpressionValidator(Set.of(), Set.of())),
+                Map.entry("parsed", ExpressionValidatorModule
+                        .getParsingColumnExpressionValidatorFromConfiguration(Configuration.getInstance())),
+                Map.entry("parsed empty", new ParsingColumnExpressionValidator(Set.of())));
+        for (final Map.Entry<String, ColumnExpressionValidator> named : validators) {
+            for (final String filter : filters.keySet()) {
+                try {
+                    named.getValue().validateSelectFilters(new String[] {filter}, input.getDefinition());
+                } catch (RuntimeException e) {
+                    mismatches.add(named.getKey() + " rejected " + filter + ": " + e);
+                }
+            }
+            // A structured comparison reaches the validator as a filter, rather than as a string.
+            final FilterTableRequest request = FilterTableRequest.newBuilder()
+                    .addFilters(Condition.newBuilder().setCompare(CompareCondition.newBuilder()
+                            .setOperation(CompareCondition.CompareOperation.EQUALS)
+                            .setLhs(Value.newBuilder().setReference(Reference.newBuilder().setColumnName("Sym")))
+                            .setRhs(Value.newBuilder().setLiteral(
+                                    io.deephaven.proto.backplane.grpc.Literal.newBuilder().setStringValue("AAPL")))))
+                    .build();
+            try {
+                final long size = new FilterTableGrpcImpl(new TableServiceContextualAuthWiring.AllowAll(),
+                        named.getValue()).create(request, List.of(SessionState.wrapAsExport(input))).size();
+                if (size != 1) {
+                    mismatches.add(named.getKey() + " structured Sym == \"AAPL\": size " + size + ", expected 1");
+                }
+            } catch (RuntimeException e) {
+                mismatches.add(named.getKey() + " rejected structured Sym == \"AAPL\": " + e);
             }
         }
         Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
