@@ -1,0 +1,1 @@
+{"file":"reference/table-operations/group-and-aggregate/aggBy.md","objects":{"resultTotal":{"type":"Table","data":{"columns":[{"name":"Total","type":"long"},{"name":"Average","type":"double"}],"rows":[[{"value":"985"},{"value":"109.4444"}]]}}}}

@@ -5,7 +5,7 @@ title: dh_now
 `dh_now` returns the current time as an [`Instant`](../../query-language/types/date-time.md#instant), according to the [Deephaven clock](../../../conceptual/time-in-deephaven.md#current-time-and-the-deephaven-clock).
 
 > [!IMPORTANT]
-> In [query strings](../../../how-to-guides/query-string-overview.md), use the built-in function [`now`](/core/javadoc/io/deephaven/time/DateTimeUtils.html#now()) instead of `dh_now`. For more information, see:
+> In [query strings](../../../how-to-guides/query-string-overview.md), use the built-in function [`now`](/core/javadoc/io/deephaven/time/DateTimeUtils.html#now()) instead of `dh_now`. The built-in function runs entirely in Java, so it avoids the cost of crossing between Python and Java. For more information, see:
 >
 > - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
 > - [The Python-Java boundary](../../../conceptual/python-java-boundary.md)
@@ -49,13 +49,14 @@ The current time as an [`Instant`](../../query-language/types/date-time.md#insta
 
 ## Examples
 
-The following example prints the current time with nanosecond resolution, and then with millisecond resolution.
+The following example prints the current time with nanosecond resolution, and then with millisecond resolution. The last call reads the system clock even if a custom clock has replaced the Deephaven clock.
 
 ```python order=:log
 from deephaven.time import dh_now
 
 print(dh_now())
 print(dh_now(resolution="ms"))
+print(dh_now(system=True))
 ```
 
 ## Related documentation

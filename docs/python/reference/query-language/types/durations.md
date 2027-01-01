@@ -20,7 +20,13 @@ A duration is a `java.time.Duration` object that represents a length of clock ti
 - `n.nS` - the number of seconds, with an optional fraction of up to nine digits.
 - `n` - a whole number, which can have its own sign.
 
-In the first format, parts with a value of zero can be omitted, but the remaining parts must be in the order shown. For example, `PT1M1S` (1 minute and 1 second), `PT2H3M` (2 hours and 3 minutes), and `-PT24H30M2.4S` (negative 24 hours, 30 minutes, and 2.4 seconds) are all valid duration strings. The second format uses clock notation, such as `PT00:01:15` for 1 minute and 15 seconds.
+In the first format, parts with a value of zero can be omitted, but the remaining parts must be in the order shown. For example:
+
+- `PT1M1S` is 1 minute and 1 second.
+- `PT2H3M` is 2 hours and 3 minutes.
+- `-PT24H30M2.4S` is negative 24 hours, 30 minutes, and 2.4 seconds.
+
+The second format uses clock notation, such as `PT00:01:15` for 1 minute and 15 seconds.
 
 > [!NOTE]
 > In a query string, a literal that contains only days, such as `'P2D'`, becomes a [period](./periods.md) instead of a duration. To write two days as a duration, use `'PT48H'`.

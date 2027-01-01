@@ -28,7 +28,7 @@ The following table lists the pages that document the automatic imports, organiz
 | [Basic](./basic.md)           | Array manipulation, counting, null handling, and utility functions                          |
 | [Math](./math.md)             | Mathematical operations: abs, sum, avg, min, max, trigonometry, statistics                  |
 | [Time](./time.md)             | Date and time utilities: parsing, formatting, arithmetic, time zones                        |
-| [Logic](./logic.md)           | Functions that combine or negate Boolean values: and, or, not                               |
+| [Logic](./logic.md)           | Functions that combine or negate Boolean values: `and`, `or`, `not`                         |
 | [Parse](./parse.md)           | String-to-primitive parsing functions                                                       |
 | [Sort](./sort.md)             | Sorting functions for arrays and vectors                                                    |
 | [Search](./search.md)         | Binary search functions and constants for sorted arrays and vectors                         |

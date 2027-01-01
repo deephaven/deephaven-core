@@ -2,7 +2,7 @@
 title: time_window
 ---
 
-`time_window` adds a Boolean column to a table that shows whether each row's timestamp is within a given amount of time of the current time.
+`time_window` adds a Boolean column to a table that shows whether each row's timestamp is within a given amount of time of the current time. It is in the [`deephaven.experimental`](/core/pydoc/code/deephaven.experimental.html) module.
 
 The value of the new column is:
 
