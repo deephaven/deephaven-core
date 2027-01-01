@@ -296,6 +296,38 @@ public class TestIncrementalReleaseFilter extends RefreshingTableTestCase {
     }
 
     /**
+     * An add-only release filter whose abandoned operation attempt filtered previous values releases the first rows of
+     * the previous values that the attempt replacing it filters.
+     */
+    @Test
+    public void testAddOnlyAttemptReplacingAbandonedPreviousValuesAttempt() {
+        final CapturingUpdateGraph updateGraph =
+                new CapturingUpdateGraph(ExecutionContext.getContext().getUpdateGraph().cast());
+        try (final SafeCloseable ignored = updateGraph.getContext().open()) {
+            final QueryTable source = TstUtils.testRefreshingTable(i(2, 4, 6).toTracking(), intCol("A", 2, 4, 6));
+            source.setAttribute(Table.ADD_ONLY_TABLE_ATTRIBUTE, true);
+            final TrackingRowSet rows = source.getRowSet();
+            final IncrementalReleaseFilter incrementalReleaseFilter = new IncrementalReleaseFilter(1, 1);
+
+            try (final RowSet released = incrementalReleaseFilter.filter(rows.prev(), rows.prev(), source, true)) {
+                assertEquals(i(2), released);
+            }
+            incrementalReleaseFilter.setRecomputeListener(new RequestCountingListener(source));
+
+            updateGraph.runWithinUnitTestCycle(() -> {
+                TstUtils.addToTable(source, i(1), intCol("A", 1));
+                source.notifyListeners(i(1), i(), i());
+            });
+            // the replacing attempt filters previous values in a later cycle, after the row is added
+            updateGraph.runWithinUnitTestCycle(() -> {
+            });
+            try (final RowSet released = incrementalReleaseFilter.filter(rows.prev(), rows.prev(), source, true)) {
+                assertEquals(i(1), released);
+            }
+        }
+    }
+
+    /**
      * A release filter whose initial filter of previous values released every row goes on to record its completion.
      */
     @Test
