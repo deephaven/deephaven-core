@@ -566,6 +566,8 @@ public class TestQueryLanguageParser {
                 {"\"\\s\"", "\" \""},
                 {"\"\\101\"", "\"A\""},
                 {"\"\\0\"", "\"\\000\""},
+                {"'\\101'", "'A'"},
+                {"'\\u0009'", "'\\t'"},
                 // Comments are removed, so none reaches javac, where a translated escape could end it early.
                 {"(/* \\u005cu002a/ String) (\"\" + new Object()) + (/* */ String) myString", "(String) myString"},
                 // A translated backslash and a raw u: javac rejects the result as an illegal escape sequence.
