@@ -1037,8 +1037,10 @@ public class TestColumnExpressionValidator {
      */
     @Test
     public void testUnicodeEscapeHidesConstructor() {
-        final Table input = TableTools.emptyTable(1);
+        final Table input = TableTools.emptyTable(2).update("A = (int) i");
         final List<String> selectExprs = List.of(
+                // A shifted column: the engine parses a reprint of the formula again, comments included.
+                "X = \"\" + A_[i+1] + \"\".concat(/* \\u005cu002a/ \"\" + new Object() + /* */ \"\")",
                 "X = \"\\u0022 + new Object() + \\u0022\"",
                 // An escaped backslash followed by a raw u: javac rejects it, and must keep rejecting it.
                 "X = \"\\u005cu0022 + new Object() + \\u005cu0022\"",

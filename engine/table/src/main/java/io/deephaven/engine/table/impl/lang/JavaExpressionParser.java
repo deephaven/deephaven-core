@@ -8,6 +8,7 @@ import com.github.javaparser.ParseResult;
 import com.github.javaparser.ParseStart;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.Providers;
+import com.github.javaparser.ast.comments.Comment;
 import com.github.javaparser.ast.expr.AssignExpr;
 import com.github.javaparser.ast.expr.BinaryExpr;
 import com.github.javaparser.ast.expr.EnclosedExpr;
@@ -25,7 +26,7 @@ public class JavaExpressionParser {
 
     /**
      * Parses one expression, translating unicode escapes first (JLS 3.3) as javac does, so the AST holds the tokens
-     * javac would read. Literal bodies keep their other escapes; see {@link JavaLiterals}.
+     * javac would read. Literal bodies keep their other escapes; see {@link JavaLiterals}. Comments are removed.
      *
      * @param expression the expression
      * @return the parsed expression
@@ -52,6 +53,12 @@ public class JavaExpressionParser {
             }
             sr.close();
         } catch (IOException ignored) {
+        }
+        if (expr != null) {
+            // Nothing reads comments, and a printed comment could carry text past the validators: javac translates
+            // unicode escapes in comments too, and a reparse may end a comment elsewhere.
+            expr.getAllContainedComments().forEach(Comment::remove);
+            expr.removeComment();
         }
         return expr;
     }
