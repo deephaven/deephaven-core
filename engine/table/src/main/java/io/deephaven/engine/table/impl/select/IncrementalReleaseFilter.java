@@ -3,7 +3,6 @@
 //
 package io.deephaven.engine.table.impl.select;
 
-import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.WritableRowSet;
@@ -63,16 +62,18 @@ public class IncrementalReleaseFilter extends BaseIncrementalReleaseFilter {
         if (((BaseTable) table).isAppendOnly()) {
             return super.filter(selection, fullSet, table, usePrev);
         }
+        onRowsReached();
+        setExpectedSize(fullSet.size());
 
         if (usePrev) {
-            Assert.eqZero(previouslyReleased.size(), "previouslyReleased.size()");
+            // previous values are filtered only by an initial snapshot attempt, which releases its rows afresh; an
+            // abandoned attempt may have released others
+            previouslyReleased.clear();
             try (final WritableRowSet releasedOnFirstStep = selection.subSetByPositionRange(0, getReleasedSize())) {
                 previouslyReleased.subsume(releasedOnFirstStep);
             }
-            return previouslyReleased;
+            return previouslyReleased.copy();
         }
-
-        setExpectedSize(fullSet.size());
 
         if (getReleaseMoreRows()) {
             incrementReleasedSize(getSizeIncrement());

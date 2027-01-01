@@ -94,4 +94,28 @@ public class TestDownsampledWhereFilter {
                     lowerFirst);
         }
     }
+
+    /**
+     * Null timestamps form one bin, as they do for the equivalent lowerBin and firstBy, or upperBin and lastBy,
+     * aggregations.
+     */
+    @Test
+    public void testNullTimestampsFormOneBin() {
+        final long minute = DateTimeUtils.MINUTE;
+        final Table source = TableTools.newTable(
+                TableTools.instantCol("Timestamp", null, null, DateTimeUtils.epochNanosToInstant(minute + 1),
+                        DateTimeUtils.epochNanosToInstant(minute + 2),
+                        DateTimeUtils.epochNanosToInstant(2 * minute + 1)),
+                TableTools.intCol("Int", 1, 2, 3, 4, 5));
+        for (final int size : new int[] {2, 5}) {
+            final Table input = source.head(size);
+            assertTableEquals(
+                    input.updateView("Bin = lowerBin(Timestamp, " + minute + "L)").firstBy("Bin").dropColumns("Bin"),
+                    input.where(new DownsampledWhereFilter("Timestamp", minute,
+                            DownsampledWhereFilter.SampleOrder.LOWERFIRST)));
+            assertTableEquals(
+                    input.updateView("Bin = upperBin(Timestamp, " + minute + "L)").lastBy("Bin").dropColumns("Bin"),
+                    input.where(new DownsampledWhereFilter("Timestamp", minute)));
+        }
+    }
 }

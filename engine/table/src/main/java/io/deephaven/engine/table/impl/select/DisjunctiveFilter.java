@@ -9,6 +9,7 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.table.impl.filter.ExtractReindexingFilters;
 import io.deephaven.util.SafeCloseable;
 import org.jetbrains.annotations.NotNull;
 
@@ -19,6 +20,12 @@ import static io.deephaven.engine.table.impl.select.ConjunctiveFilter.andImpl;
 public class DisjunctiveFilter extends ComposedFilter {
     private DisjunctiveFilter(WhereFilter[] componentFilters) {
         super(componentFilters);
+        for (final WhereFilter componentFilter : componentFilters) {
+            if (!ExtractReindexingFilters.of(componentFilter).isEmpty()) {
+                throw new UnsupportedOperationException(
+                        "DisjunctiveFilters do not support ReindexingFilters: " + componentFilter);
+            }
+        }
     }
 
     public static WhereFilter of(FilterOr ors) {

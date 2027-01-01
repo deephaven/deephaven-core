@@ -22,6 +22,7 @@ import io.deephaven.engine.exceptions.TableInitializationException;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.impl.WritableRowSetImpl;
@@ -1093,6 +1094,40 @@ public abstract class QueryTableWhereTest {
         }
     }
 
+    /**
+     * A refilter of the unmatched rows evaluates the rows the upstream update modified only when the update modified a
+     * column the filters read, as an ordinary update does.
+     */
+    @Test
+    public void testUnmatchedRecomputeSkipsModifiesOfOtherColumns() {
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(10).toTracking(),
+                intCol("Key", IntStream.range(0, 10).map(ii -> ii % 2).toArray()),
+                intCol("Value", IntStream.range(0, 10).toArray()), intCol("Other", IntStream.range(0, 10).toArray()));
+        final QueryTable setTable = testRefreshingTable(i(0).toTracking(), intCol("Key", 0));
+
+        final Object barrier = new Object();
+        try (final RowSetCapturingFilter valueFilter = new RowSetCapturingFilter(RawString.of("Value >= 0"))) {
+            final Table result = source.where(Filter.and(valueFilter.withDeclaredBarriers(barrier),
+                    keyIn(setTable).withRespectedBarriers(barrier)));
+            assertEquals(5, result.size());
+            valueFilter.reset();
+
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            updateGraph.runWithinUnitTestCycle(() -> {
+                final RowSet modified = RowSetFactory.flat(10);
+                addToTable(source, modified, intCol("Key", IntStream.range(0, 10).map(ii -> ii % 2).toArray()),
+                        intCol("Value", IntStream.range(0, 10).toArray()),
+                        intCol("Other", IntStream.range(0, 10).map(ii -> -ii).toArray()));
+                source.notifyListeners(new TableUpdateImpl(i(), i(), modified, RowSetShiftData.EMPTY,
+                        source.newModifiedColumnSet("Other")));
+                addToTable(setTable, i(1), intCol("Key", 1));
+                setTable.notifyListeners(i(1), i(), i());
+            });
+            assertEquals(10, result.size());
+            assertEquals("rows the value filter evaluated", 5, valueFilter.numRowsProcessed());
+        }
+    }
+
     private static DynamicWhereFilter keyIn(final Table setTable) {
         return new DynamicWhereFilter(setTable, true, new MatchPair("Key", "Key"));
     }
@@ -1165,6 +1200,93 @@ public abstract class QueryTableWhereTest {
         assertEquals(1, bothSetsFailures.failureCount());
         secondSetOnlyFailures.assertFailedOnceWith(secondError);
         assertOnlyReportedErrors(firstError, secondError);
+    }
+
+    /**
+     * When a filter fails while refiltering the rows it asked to recompute, the where fails its result once and stops
+     * listening to its source, as it does when a filter fails while filtering an ordinary update.
+     */
+    @Test
+    public void testRefilterFailureRemovesListenerFromSource() {
+        final QueryTable source = testRefreshingTable(i(2, 4, 6).toTracking(), intCol("Key", 1, 2, 3));
+        final FailOnRecomputeFilter filter = new FailOnRecomputeFilter();
+        final Table result = source.where(filter);
+        assertTrue(source.hasListeners());
+        final FailureRecordingListener failures = new FailureRecordingListener(result);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = base.new ErrorExpectation()) {
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(8), intCol("Key", 4));
+                source.notifyListeners(i(8), i(), i());
+                filter.failOnRecompute();
+            });
+        }
+        assertTrue(result.isFailed());
+        failures.assertFailedOnceWith(filter.failure);
+        assertFalse("the failed where must stop listening to its source", source.hasListeners());
+    }
+
+    /**
+     * A refreshing filter that matches every row until {@link #failOnRecompute()} asks its result to recompute, after
+     * which it fails.
+     */
+    private static final class FailOnRecomputeFilter extends WhereFilterImpl {
+        private final RuntimeException failure = new RuntimeException("refilter failure");
+        private RecomputeListener listener;
+        private boolean failing;
+
+        private void failOnRecompute() {
+            failing = true;
+            listener.requestRecompute();
+        }
+
+        @Override
+        public List<String> getColumns() {
+            return List.of();
+        }
+
+        @Override
+        public List<String> getColumnArrays() {
+            return List.of();
+        }
+
+        @Override
+        public void init(@NotNull final TableDefinition tableDefinition) {}
+
+        @NotNull
+        @Override
+        public WritableRowSet filter(
+                @NotNull final RowSet selection,
+                @NotNull final RowSet fullSet,
+                @NotNull final Table table,
+                final boolean usePrev) {
+            if (failing) {
+                throw failure;
+            }
+            return selection.copy();
+        }
+
+        @Override
+        public boolean isSimpleFilter() {
+            return true;
+        }
+
+        @Override
+        public boolean isRefreshing() {
+            return true;
+        }
+
+        @Override
+        public void setRecomputeListener(final RecomputeListener listener) {
+            this.listener = listener;
+            listener.setIsRefreshing(true);
+        }
+
+        @Override
+        public WhereFilter copy() {
+            return new FailOnRecomputeFilter();
+        }
     }
 
     /**

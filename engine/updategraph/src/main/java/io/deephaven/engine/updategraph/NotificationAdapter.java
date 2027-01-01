@@ -30,6 +30,11 @@ public class NotificationAdapter extends AbstractNotification {
     }
 
     @Override
+    public boolean mustExecuteWithUpdateGraphLock() {
+        return wrapped.mustExecuteWithUpdateGraphLock();
+    }
+
+    @Override
     public void run() {
         wrapped.run();
     }

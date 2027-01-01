@@ -1576,6 +1576,22 @@ public class QueryTableSelectUpdateTest {
         assertTableEquals(wm3, upv3);
     }
 
+    /**
+     * A static set filter, alone or wrapped, is refused as a column of a select, view, update, or updateView.
+     */
+    @Test
+    public void testStaticSetFilterExpressionRefused() {
+        final Table setTable = TableTools.newTable(intCol("A", 1, 3));
+        final Table table = TableTools.newTable(intCol("A", 1, 1, 2, 3, 5, 8));
+        final DynamicWhereFilter inSet = new DynamicWhereFilter(setTable, true, new MatchPair("A", "A"));
+        for (final WhereFilter filter : List.of(inSet, WhereFilterInvertedImpl.of(inSet.copy()))) {
+            final UncheckedTableException refused = assertThrows(UncheckedTableException.class,
+                    () -> table.updateView(List.of(Selectable.of(ColumnName.of("AWM"), filter))));
+            assertTrue(refused.getMessage(), refused.getMessage().startsWith(
+                    "Cannot use a set filter in select, view, update, or updateView; use wouldMatch or a join instead"));
+        }
+    }
+
     @Test
     public void testFilterExpressionGetPrev() {
         final Filter filter = FilterIn.of(ColumnName.of("A"), Literal.of(2), Literal.of(4));

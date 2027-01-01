@@ -39,4 +39,22 @@ public class RollingReleaseFilterTest {
         expected.insertRange(90, 99);
         assertRowSetEquals(expected, filtered.getRowSet());
     }
+
+    /**
+     * A window at least as large as the table holds every row, wherever the window starts.
+     */
+    @Test
+    public void testWindowLargerThanTable() {
+        final Table source = TableTools.emptyTable(5).update("X = ii");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (final int workingSize : new int[] {5, 7, 11}) {
+            final RollingReleaseFilter filter = new RollingReleaseFilter(workingSize, 2);
+            final Table filtered = source.where(filter);
+            assertRowSetEquals(source.getRowSet(), filtered.getRowSet());
+            for (int cycle = 0; cycle < 4; ++cycle) {
+                updateGraph.runWithinUnitTestCycle(filter::run);
+                assertRowSetEquals(source.getRowSet(), filtered.getRowSet());
+            }
+        }
+    }
 }

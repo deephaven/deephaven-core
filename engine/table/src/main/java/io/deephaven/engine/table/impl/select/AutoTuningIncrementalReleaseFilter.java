@@ -192,7 +192,8 @@ public class AutoTuningIncrementalReleaseFilter extends BaseIncrementalReleaseFi
     public void run() {
         super.run();
         if (releasedAll) {
-            throw new IllegalStateException();
+            // no rows reached the last recompute, so there was nothing left to release
+            return;
         }
         final long nowNanos = System.nanoTime();
         if (nextSize == 0) {
@@ -242,6 +243,13 @@ public class AutoTuningIncrementalReleaseFilter extends BaseIncrementalReleaseFi
             }
         });
         lastRefreshNanos = nowNanos;
+    }
+
+    @Override
+    void onRowsReached() {
+        // rows reaching the filter may be rows it has yet to release
+        releasedAll = false;
+        super.onRowsReached();
     }
 
     @Override

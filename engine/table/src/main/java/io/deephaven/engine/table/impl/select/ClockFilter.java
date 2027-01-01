@@ -18,6 +18,7 @@ import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.util.SafeCloseable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -38,6 +39,10 @@ public abstract class ClockFilter extends WhereFilterLivenessArtifactImpl
 
     ColumnSource<Long> nanosColumnSource;
     private QueryTable resultTable;
+    /**
+     * Whether an operation has begun with this filter. The filter's ranges and result belong to that operation alone.
+     */
+    private boolean operationBegun;
 
     @SuppressWarnings("WeakerAccess")
     public ClockFilter(@NotNull final String columnName, @NotNull final Clock clock, final boolean refreshing) {
@@ -121,13 +126,28 @@ public abstract class ClockFilter extends WhereFilterLivenessArtifactImpl
     }
 
     @Override
+    public final synchronized SafeCloseable beginOperation(@NotNull final Table sourceTable) {
+        // We have no support for refreshing tables, nor any known use cases for that support. The table is checked here
+        // as well as in filter(), which no rows reach while the table is empty.
+        Require.requirement(DynamicNode.notDynamicOrNotRefreshing(sourceTable),
+                "DynamicNode.notDynamicOrNotRefreshing(sourceTable)");
+        if (operationBegun) {
+            throw new IllegalStateException("Inputs already initialized, use copy() instead of re-using a WhereFilter");
+        }
+        operationBegun = true;
+        return () -> {
+        };
+    }
+
+    @Override
     public final void setRecomputeListener(@NotNull final RecomputeListener listener) {
         if (!refreshing) {
             return;
         }
-        updateGraph.addSource(this);
         this.resultTable = listener.getTable();
         listener.setIsRefreshing(true);
+        // the update graph may run this source as soon as it is added, so the result is set first
+        updateGraph.addSource(this);
     }
 
     @OverridingMethodsMustInvokeSuper
@@ -139,10 +159,25 @@ public abstract class ClockFilter extends WhereFilterLivenessArtifactImpl
 
     @Override
     public final void run() {
-        final RowSet added = updateAndGetAddedIndex();
-        if (added != null && !added.isEmpty()) {
-            resultTable.getRowSet().writableCast().insert(added);
-            resultTable.notifyListeners(added, RowSetFactory.empty(), RowSetFactory.empty());
+        final QueryTable localResult = resultTable;
+        if (localResult == null) {
+            // the result was released on an earlier run
+            return;
+        }
+        if (!localResult.tryRetainReference()) {
+            // the result is released, so there is nothing left to release rows into
+            updateGraph.removeSource(this);
+            resultTable = null;
+            return;
+        }
+        try {
+            final RowSet added = updateAndGetAddedIndex();
+            if (added != null && !added.isEmpty()) {
+                localResult.getRowSet().writableCast().insert(added);
+                localResult.notifyListeners(added, RowSetFactory.empty(), RowSetFactory.empty());
+            }
+        } finally {
+            localResult.dropReference();
         }
     }
 
