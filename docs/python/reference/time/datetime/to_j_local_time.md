@@ -30,7 +30,7 @@ The value to convert. If `None` or a null value such as `pandas.NaT` is provided
 - A `str` uses the format `hh:mm[:ss[.nnnnnnnnn]]`. For example, `11:33:22` is 22 seconds after 11:33 AM.
 - A [`datetime.time`](https://docs.python.org/3/library/datetime.html#datetime.time) converts directly.
 - A [`datetime.datetime`](https://docs.python.org/3/library/datetime.html#datetime.datetime) or [`pandas.Timestamp`](https://pandas.pydata.org/docs/reference/api/pandas.Timestamp.html) keeps its time as written. The date and time zone are discarded.
-- A [`numpy.datetime64`](https://numpy.org/doc/stable/reference/arrays.scalars.html#numpy.datetime64) keeps its time. A value with units of days or longer becomes midnight.
+- A [`numpy.datetime64`](https://numpy.org/doc/stable/reference/arrays.scalars.html#numpy.datetime64) keeps its time. A value that has only a date, such as `numpy.datetime64("2024-04-11")`, converts to `00:00`, the start of the day.
 
 </Param>
 </ParamTable>
