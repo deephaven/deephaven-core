@@ -1407,7 +1407,8 @@ public class QueryTable extends BaseTable<QueryTable> {
             listener.finalizeUpdate(upstream);
         }
 
-        private void errorRefilterUpdate(final WhereListener listener, final Exception e, final TableUpdate upstream) {
+        private void errorRefilterUpdate(@NotNull final WhereListener listener, final Exception e,
+                final TableUpdate upstream) {
             // Notify listeners that we had an issue refreshing the table.
             if (getLastNotificationStep() == updateGraph.clock().currentStep()) {
                 listener.forceReferenceCountToZero();
