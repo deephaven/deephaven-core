@@ -135,14 +135,14 @@ result_binned = result.update(
 )
 ```
 
-To verify that this works across multiple days:
+To verify that this works across multiple days, create 20 minutes of data on each of three days:
 
 ```python test-set=1 order=new_result_binned,new_source
 new_start_time = to_j_instant("2024-01-05T09:20:00 ET")
 
 new_source = empty_table(60).update(
     [
-        "Timestamp = new_start_time + i * HOUR",
+        "Timestamp = new_start_time + (long)(i / 20) * DAY + (i % 20) * MINUTE",
         "Year = year(Timestamp, et_tz)",
         "Month = monthOfYear(Timestamp, et_tz)",
         "Day = dayOfMonth(Timestamp, et_tz)",
@@ -158,6 +158,8 @@ new_result_binned = new_source.update(
     ]
 )
 ```
+
+On each day, all three columns have a bin that starts at minute 570, which is 9:30AM ET.
 
 Since these integer bin labels repeat every day, include the date columns (`Year`, `Month`, `Day`) as grouping keys when aggregating to keep each day's bins separate. You can also [convert the data back to an `Instant`](./convert-year-day-minute-instant.md), but note that during a spring-forward transition, bin labels in the skipped hour (e.g., 2:51 AM on March 10, 2024) do not correspond to a valid local time and will be shifted forward by Java's `atZone` (to 3:51 AM EDT in that example). Keep the date-plus-integer grouping keys for bins that fall in the gap.
 
