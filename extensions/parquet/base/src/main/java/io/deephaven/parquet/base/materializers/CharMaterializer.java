@@ -6,6 +6,7 @@ package io.deephaven.parquet.base.materializers;
 import io.deephaven.parquet.base.PageMaterializer;
 import io.deephaven.parquet.base.PageMaterializerFactory;
 import org.apache.parquet.column.values.ValuesReader;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 
@@ -28,6 +29,9 @@ public class CharMaterializer implements PageMaterializer {
     }
 
     private final ValuesReader dataReader;
+    /** {@link #dataReader} when the page is PLAIN-encoded. */
+    @Nullable
+    private final PlainIntValuesReader plainReader;
 
     private final char nullValue;
     private final char[] data;
@@ -38,6 +42,7 @@ public class CharMaterializer implements PageMaterializer {
 
     private CharMaterializer(ValuesReader dataReader, char nullValue, int numValues) {
         this.dataReader = dataReader;
+        this.plainReader = dataReader instanceof PlainIntValuesReader plain ? plain : null;
         this.nullValue = nullValue;
         this.data = new char[numValues];
     }
@@ -49,6 +54,18 @@ public class CharMaterializer implements PageMaterializer {
 
     @Override
     public void fillValues(int startIndex, int endIndex) {
+        if (plainReader != null) {
+            final int[] scratch = plainReader.scratch();
+            for (int ii = startIndex; ii < endIndex;) {
+                final int length = Math.min(endIndex - ii, scratch.length);
+                plainReader.readIntegers(scratch, 0, length);
+                for (int jj = 0; jj < length; jj++) {
+                    data[ii + jj] = convertValue(scratch[jj]);
+                }
+                ii += length;
+            }
+            return;
+        }
         for (int ii = startIndex; ii < endIndex; ii++) {
             data[ii] = convertValue(dataReader.readInteger());
         }

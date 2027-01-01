@@ -6,6 +6,7 @@ package io.deephaven.parquet.base.materializers;
 import io.deephaven.parquet.base.PageMaterializer;
 import io.deephaven.parquet.base.PageMaterializerFactory;
 import org.apache.parquet.column.values.ValuesReader;
+import org.jetbrains.annotations.Nullable;
 
 import java.time.LocalDate;
 
@@ -28,6 +29,9 @@ public class LocalDateMaterializer extends ObjectMaterializerBase<LocalDate> imp
     }
 
     private final ValuesReader dataReader;
+    /** {@link #dataReader} when the page is PLAIN-encoded. */
+    @Nullable
+    private final PlainIntValuesReader plainReader;
 
     private LocalDateMaterializer(ValuesReader dataReader, int numValues) {
         this(dataReader, null, numValues);
@@ -36,10 +40,23 @@ public class LocalDateMaterializer extends ObjectMaterializerBase<LocalDate> imp
     private LocalDateMaterializer(ValuesReader dataReader, LocalDate nullValue, int numValues) {
         super(nullValue, new LocalDate[numValues]);
         this.dataReader = dataReader;
+        this.plainReader = dataReader instanceof PlainIntValuesReader plain ? plain : null;
     }
 
     @Override
     public void fillValues(int startIndex, int endIndex) {
+        if (plainReader != null) {
+            final int[] scratch = plainReader.scratch();
+            for (int ii = startIndex; ii < endIndex;) {
+                final int length = Math.min(endIndex - ii, scratch.length);
+                plainReader.readIntegers(scratch, 0, length);
+                for (int jj = 0; jj < length; jj++) {
+                    data[ii + jj] = convertValue(scratch[jj]);
+                }
+                ii += length;
+            }
+            return;
+        }
         for (int ii = startIndex; ii < endIndex; ii++) {
             data[ii] = convertValue(dataReader.readInteger());
         }
