@@ -339,9 +339,9 @@ By default, a [ticking](../conceptual/table-types.md) result fails with an error
 - With several column-by columns, a combination of values is new.
 - Without `initial_groups`, a value comes back after all of its rows were removed from the source.
 
-To ignore such values instead, set `new_column_behavior` to [`NewColumnBehaviorType.IGNORE`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.NewColumnBehaviorType). The result then has no column for the new value, and the rows that contain it don't contribute to any cell.
+To keep the result updating instead, set `new_column_behavior` to [`NewColumnBehaviorType.IGNORE`](/core/pydoc/code/deephaven.table.html#deephaven.table.NewColumnBehaviorType). A brand-new value then gets no column, and its rows don't contribute to any cell. A value that comes back after all of its rows were removed fills its existing column again.
 
-In this example, every fourth log entry has the level `DEBUG`, which is not in the `initial_groups` table. With [`IGNORE`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.NewColumnBehaviorType), the result keeps the `INFO`, `WARN`, and `ERROR` columns and leaves out the `DEBUG` entries:
+In this example, every fourth log entry has the level `DEBUG`, which is not in the `initial_groups` table. With [`IGNORE`](/core/pydoc/code/deephaven.table.html#deephaven.table.NewColumnBehaviorType), the result keeps the `INFO`, `WARN`, and `ERROR` columns and leaves out the `DEBUG` entries:
 
 ```python ticking-table order=null
 from deephaven import agg, new_table, time_table
@@ -466,13 +466,13 @@ result = keyed_transpose(
 
 - **Column count**: [`keyed_transpose`](../reference/table-operations/format/keyed-transpose.md) creates one output column per unique combination of column-by values, times the number of [aggregation](./combined-aggregations.md) output columns. Avoid high-cardinality column-by columns, which produce very wide tables.
 - **Initial groups**: For a [ticking](../conceptual/table-types.md) source, use `initial_groups` to create every expected column when the operation runs. See [Ticking tables and initial groups](#ticking-tables-and-initial-groups).
-- **New column-by values**: Set `new_column_behavior` to [`NewColumnBehaviorType.IGNORE`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.NewColumnBehaviorType) if the source can receive column-by values that aren't in `initial_groups`. See [Handle new column-by values](#handle-new-column-by-values).
+- **New column-by values**: Set `new_column_behavior` to [`NewColumnBehaviorType.IGNORE`](/core/pydoc/code/deephaven.table.html#deephaven.table.NewColumnBehaviorType) if the source can receive column-by values that aren't in `initial_groups`. See [Handle new column-by values](#handle-new-column-by-values).
 - **[Aggregation](./combined-aggregations.md) choice**: Use [`agg.count_`](../reference/table-operations/group-and-aggregate/AggCount.md) to count rows, [`agg.sum_`](../reference/table-operations/group-and-aggregate/AggSum.md) or [`agg.avg`](../reference/table-operations/group-and-aggregate/AggAvg.md) to combine numeric values, and [`agg.first`](../reference/table-operations/group-and-aggregate/AggFirst.md) or [`agg.last`](../reference/table-operations/group-and-aggregate/AggLast.md) to carry one value, including text, into each cell.
 
 ## Related documentation
 
 - [`keyed_transpose`](../reference/table-operations/format/keyed-transpose.md)
-- [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.keyed_transpose)
+- [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.keyed_transpose)
 - [Multi-aggregation](./combined-aggregations.md)
 - [`agg.count_`](../reference/table-operations/group-and-aggregate/AggCount.md)
 - [`agg.sum_`](../reference/table-operations/group-and-aggregate/AggSum.md)

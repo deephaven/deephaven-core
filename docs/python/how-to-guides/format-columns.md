@@ -57,7 +57,7 @@ The [`format_column_where`](../reference/table-operations/format/format-column-w
 students_format = students.format_column_where("TestGrade", "GPA < 3.0", "DEEP_GREEN")
 ```
 
-`format_column_where(col, cond, formula)` is shorthand for a [ternary](./ternary-if-how-to.md) in [`format_columns`](../reference/table-operations/format/format-columns.md): `format_columns("<col> = (cond) ? formula : NO_FORMATTING")`, where `formula` is a color expression and `NO_FORMATTING` leaves non-matching cells unformatted. The shorthand also converts each branch to the same type, so you can pass any color expression, including [`bg`](../reference/query-language/query-library/auto-imported/gui.md) or [`heatmap`](../reference/query-language/query-library/auto-imported/gui.md).
+`format_column_where(col, cond, formula)` is shorthand for a [ternary](./ternary-if-how-to.md) in [`format_columns`](../reference/table-operations/format/format-columns.md): `format_columns("<col> = (<cond>) ? <formula> : NO_FORMATTING")`, where `formula` is a color expression and `NO_FORMATTING` leaves non-matching cells unformatted. The shorthand also converts each branch to the same type, so you can pass any color expression, including [`bg`](../reference/query-language/query-library/auto-imported/gui.md) or [`heatmap`](../reference/query-language/query-library/auto-imported/gui.md).
 
 ### `format_row_where`
 
@@ -71,7 +71,7 @@ student_name = students.format_row_where("Name = `Jane`", "BRIGHT_YELLOW")
 
 ### Combine row and column formatting
 
-You can combine row and column formatting in one table. Where they overlap, column formatting takes precedence over row formatting:
+You can combine row and column formatting in one table. Where a column format also sets a cell's background or foreground color, that column color takes precedence over the row color:
 
 ```python test-set=1 order=students_combined
 students_combined = students.format_row_where(
@@ -92,7 +92,7 @@ You can specify a color by name, as a hex string, or with a color function such 
 Deephaven has hundreds of predefined colors. For the full list, with a swatch and hex value for each, see [Named colors](../reference/table-operations/format/named-colors.md). Refer to a predefined color by its name in capital letters, such as `VIVID_YELLOW` or `BRIGHT_GREEN`.
 
 > [!NOTE]
-> The `NO_FORMATTING` predefined value applies no format. Use it as the fallback branch of a [ternary](./ternary-if-how-to.md) in [`format_columns`](../reference/table-operations/format/format-columns.md) to leave non-matching cells or rows unformatted. Both branches of a ternary must have the same type. Named colors, `colorRGB`, and `NO_FORMATTING` are colors, while [`bg`](../reference/query-language/query-library/auto-imported/gui.md), [`fg`](../reference/query-language/query-library/auto-imported/gui.md), [`bgfg`](../reference/query-language/query-library/auto-imported/gui.md), [`bgfga`](../reference/query-language/query-library/auto-imported/gui.md), and [`heatmap`](../reference/query-language/query-library/auto-imported/gui.md) return an encoded format. To pair one of those functions with an unformatted branch, use `bg(NO_FORMATTING)`.
+> The `NO_FORMATTING` predefined value applies no format. Use it as the fallback branch of a [ternary](./ternary-if-how-to.md) in [`format_columns`](../reference/table-operations/format/format-columns.md) to leave non-matching cells or rows unformatted. Both branches of a ternary must have the same type. Named colors, `colorRGB`, and `NO_FORMATTING` are colors, while [`bg`](../reference/query-language/query-library/auto-imported/gui.md), [`fg`](../reference/query-language/query-library/auto-imported/gui.md), [`bgfg`](../reference/query-language/query-library/auto-imported/gui.md), [`bgfga`](../reference/query-language/query-library/auto-imported/gui.md), and [`heatmap`](../reference/query-language/query-library/auto-imported/gui.md) return a `long` formatting value. To pair one of those functions with an unformatted branch, use `bg(NO_FORMATTING)`.
 
 #### Hex colors
 
