@@ -62,7 +62,7 @@ try (SafeCloseable ignored = LivenessScopeStack.open(scope, false)) {
 }
 ```
 
-The `randomData` function opens the console's [execution context](../../conceptual/execution-context.md) because the [`update`](../table-operations/select/update.md) formulas need its query compiler and query library, and the function-generated table does not capture the console's context on its own.
+The `randomData` function opens the console's [execution context](../../conceptual/execution-context.md) because the [`update`](../table-operations/select/update.md) formulas need its query library and query scope, which the function-generated table does not capture on its own.
 
 Because `releaseOnClose` is `false`, closing the try-with-resources block only pops the scope from the stack, and the scope still manages `tableFromFunc`.
 

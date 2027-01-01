@@ -1,0 +1,1 @@
+{"file":"reference/table-operations/create/create.md","objects":{"result":{"type":"Table","data":{"columns":[{"name":"X","type":"int"},{"name":"Y","type":"double"}],"rows":[[{"value":"6"},{"value":"89.1662"}],[{"value":"9"},{"value":"95.1321"}],[{"value":"9"},{"value":"81.7529"}],[{"value":"7"},{"value":"99.3640"}],[{"value":"6"},{"value":"31.2449"}]]}}}}
