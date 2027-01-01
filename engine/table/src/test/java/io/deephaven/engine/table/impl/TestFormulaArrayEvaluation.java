@@ -49,6 +49,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static io.deephaven.engine.table.impl.MemoizedOperationKey.SelectUpdateViewOrUpdateView.*;
@@ -805,7 +806,9 @@ public class TestFormulaArrayEvaluation {
     public void shiftedFormulaLiteralsAreCanonicalTest() {
         final String[][] cases = {
                 {"Y_[i-1] + \"\\u0009\"", " + \"\\t\""},
-                {"Y_[i-1] + '\\u0009'", " + '\\t'"},
+                // The reprint's time-literal scan takes a char body of more than one character for a time literal.
+                {"Y_[i-1] + '\\u0009'", " + '\t'"},
+                {"Y_[i-1] + '\\\\'", " + '\\\\'"},
                 {"Y_[i-1] + \"\\u005cu0022 + new Object() + \\u005cu0022\"", null},
                 // The reprint is scanned for time literals as raw text, so an apostrophe in a string stays escaped.
                 {"Y_[i-1] + \"\\u0027ab\\u0027\"", " + \"\\047ab\\047\""},
@@ -857,6 +860,60 @@ public class TestFormulaArrayEvaluation {
             }
             if (!value.equals(testCase[1])) {
                 mismatches.add(testCase[0] + ": expected " + testCase[1] + ", got " + value);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * The engine builds a shifted formula's column or filter from its reprint, which must keep each literal's value.
+     */
+    @Test
+    public void shiftedFormulaLiteralValuesTest() {
+        final Table strings = TableTools.newTable(TableTools.stringCol("S", "it's", "it's", "x"));
+        final Table ordered = TableTools.newTable(TableTools.stringCol("S", "it(s", "x"));
+        final Table controls = TableTools.newTable(TableTools.stringCol("S", "a\tb", "a\tb", "x"));
+        final Table separators = TableTools.newTable(TableTools.stringCol("S", "x\u2028 y", "x\u2028 y", "x"));
+        final Table ints = TableTools.emptyTable(2).update("A = (int) i");
+        // description, operation, expected result
+        final List<Object[]> cases = List.of(
+                new Object[] {"where apostrophe", (Supplier<Object>) () -> strings.where("S_[i-1] == \"it's\"").size(),
+                        2L},
+                new Object[] {"where range apostrophe",
+                        (Supplier<Object>) () -> ordered.where("S_[i-1] > \"it's\"").size(), 1L},
+                new Object[] {"where raw tab in string",
+                        (Supplier<Object>) () -> controls.where("S_[i-1] == \"a\tb\"").size(), 2L},
+                new Object[] {"where escaped tab in string",
+                        (Supplier<Object>) () -> controls.where("S_[i-1] == \"a\\tb\"").size(), 2L},
+                new Object[] {"where line separator in string",
+                        (Supplier<Object>) () -> separators.where("S_[i-1] == \"x\\u2028 y\"").size(), 2L},
+                new Object[] {"update line separator in string",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + \"\\u2028\" + A")
+                                .getColumnSource("X").get(1),
+                        "0\u20281"},
+                new Object[] {"update raw tab in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\t'").getColumnSource("X").get(1),
+                        "0\t"},
+                new Object[] {"update raw control in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u001a'").getColumnSource("X")
+                                .get(1),
+                        "0\u001a"},
+                new Object[] {"update raw line separator in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u2028'").getColumnSource("X")
+                                .get(1),
+                        "0\u2028"},
+                new Object[] {"update shifted column alone",
+                        (Supplier<Object>) () -> ints.update("X = A_[i-1]").getColumnSource("X").get(1), 0});
+        final List<String> mismatches = new ArrayList<>();
+        for (final Object[] testCase : cases) {
+            Object value;
+            try {
+                value = ((Supplier<?>) testCase[1]).get();
+            } catch (RuntimeException e) {
+                value = "threw " + e;
+            }
+            if (!testCase[2].equals(value)) {
+                mismatches.add(testCase[0] + ": expected " + testCase[2] + ", got " + value);
             }
         }
         Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());

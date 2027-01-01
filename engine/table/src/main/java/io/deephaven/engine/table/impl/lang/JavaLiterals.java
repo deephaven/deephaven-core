@@ -101,6 +101,20 @@ public final class JavaLiterals {
     }
 
     /**
+     * Decodes a character literal body and prints it for a formula the engine parses again from text, where the
+     * time-literal scan takes any body longer than one character for a time literal.
+     *
+     * @param body the text between the literal's quotes
+     * @return the character itself, or its canonical escape if it is {@code '}, {@code \}, CR or LF
+     * @throws IllegalArgumentException if the body has an illegal escape or is not exactly one character
+     */
+    public static String reparsedCharBody(final String body) {
+        final String canonical = canonicalCharBody(body);
+        final char c = decode(canonical).charAt(0);
+        return c == '\'' || c == '\\' || c == '\n' || c == '\r' ? canonical : String.valueOf(c);
+    }
+
+    /**
      * Checks that javac's unicode translation (JLS 3.3) leaves {@code source} unchanged: no backslash that is preceded
      * by an even number of contiguous backslashes is followed by {@code u}.
      *

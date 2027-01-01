@@ -80,7 +80,9 @@ import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.select.ConjunctiveFilter;
 import io.deephaven.engine.table.impl.select.FormulaColumn;
+import io.deephaven.engine.table.impl.select.FormulaParserConfiguration;
 import io.deephaven.engine.table.impl.select.ShiftedColumnDefinition;
+import io.deephaven.engine.table.impl.select.SwitchColumn;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.select.analyzers.SelectAndViewAnalyzer;
 import io.deephaven.util.mutable.MutableInt;
@@ -112,12 +114,12 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
     }
 
     private static ShiftedColumnAttributes reprint(@NotNull final Expression expression) {
-        // Nodes printed with toString() print their literals as parsed, so make every literal canonical first.
+        // Nodes printed with toString() print their literals as stored, so rewrite every literal first.
         final Expression canonical = expression.clone();
         canonical.findAll(StringLiteralExpr.class)
                 .forEach(literal -> literal.setValue(JavaLiterals.canonicalStringBody(literal.getValue())));
         canonical.findAll(CharLiteralExpr.class)
-                .forEach(literal -> literal.setValue(JavaLiterals.canonicalCharBody(literal.getValue())));
+                .forEach(literal -> literal.setValue(JavaLiterals.reparsedCharBody(literal.getValue())));
         final ShiftedColumnAttributes formulaAttributes = new ShiftedColumnAttributes();
         canonical.accept(new ShiftedColumnsFactory(), formulaAttributes);
         // The engine parses the reprint again, translating unicode escapes, and no validator sees it.
@@ -198,18 +200,20 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
             // invoke SCO#addShiftedColumns with the shifted column definitions
             tableSoFar = ShiftedColumnOperation.addShiftedColumns(tableSoFar, shiftedColumnDefinitions);
 
-            final String resultColFormula = formulaColumn.getName() + " = " + formulaColumn.getShiftedFormulaString();
+            // The column SelectColumnFactory would make, without its pattern, which stops at a line separator.
+            final List<SwitchColumn> resultColumn = List.of(new SwitchColumn(formulaColumn.getName(),
+                    formulaColumn.getShiftedFormulaString(), FormulaParserConfiguration.parser));
             switch (updateFlavor) {
                 case Select:
                 case Update:
-                    tableSoFar = tableSoFar.update(resultColFormula);
+                    tableSoFar = tableSoFar.update(resultColumn);
                     break;
                 case View:
                 case UpdateView:
-                    tableSoFar = tableSoFar.updateView(resultColFormula);
+                    tableSoFar = tableSoFar.updateView(resultColumn);
                     break;
                 case LazyUpdate:
-                    tableSoFar = tableSoFar.lazyUpdate(resultColFormula);
+                    tableSoFar = tableSoFar.lazyUpdate(resultColumn);
             }
             return tableSoFar.dropColumns(columnsToDrop);
         });
@@ -331,7 +335,8 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
     @Override
     public void visit(StringLiteralExpr literalExpr, ShiftedColumnAttributes attributes) {
         attributes.formulaBuilder.append('"');
-        attributes.formulaBuilder.append(JavaLiterals.canonicalStringBody(literalExpr.getValue()));
+        // reprint made every literal's body final before the walk
+        attributes.formulaBuilder.append(literalExpr.getValue());
         attributes.formulaBuilder.append('"');
     }
 
@@ -348,7 +353,7 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
     @Override
     public void visit(CharLiteralExpr literalExpr, ShiftedColumnAttributes attributes) {
         attributes.formulaBuilder.append('\'');
-        attributes.formulaBuilder.append(JavaLiterals.canonicalCharBody(literalExpr.getValue()));
+        attributes.formulaBuilder.append(literalExpr.getValue());
         attributes.formulaBuilder.append('\'');
     }
 

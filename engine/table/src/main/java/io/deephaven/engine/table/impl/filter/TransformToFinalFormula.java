@@ -4,11 +4,11 @@
 package io.deephaven.engine.table.impl.filter;
 
 import io.deephaven.engine.table.impl.select.AbstractConditionFilter;
+import io.deephaven.engine.table.impl.select.ConditionFilter;
 import io.deephaven.engine.table.impl.select.ConjunctiveFilter;
 import io.deephaven.engine.table.impl.select.DisjunctiveFilter;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.select.WhereFilterWithDeclaredBarriersImpl;
-import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.table.impl.select.WhereFilterInvertedImpl;
 import io.deephaven.engine.table.impl.select.WhereFilterWithRespectedBarriersImpl;
 import io.deephaven.engine.table.impl.select.WhereFilterSerialImpl;
@@ -24,8 +24,10 @@ public enum TransformToFinalFormula implements WhereFilter.Visitor<WhereFilter> 
     public WhereFilter visitOther(WhereFilter filter) {
         if (filter instanceof AbstractConditionFilter
                 && ((AbstractConditionFilter) filter).hasConstantArrayAccess()) {
-            return WhereFilterFactory
-                    .getExpression(((AbstractConditionFilter) filter).getFormulaShiftedColumnDefinitions().getFirst());
+            // Not WhereFilterFactory: its match and range filters take a literal's printed body as its value.
+            return ConditionFilter
+                    .createConditionFilter(
+                            ((AbstractConditionFilter) filter).getFormulaShiftedColumnDefinitions().getFirst());
         }
         return filter;
     }
