@@ -43,6 +43,9 @@ _JSimpleDateFormat = jpy.get_type("java.text.SimpleDateFormat")
 
 _NANOS_PER_SECOND = 1000000000
 _NANOS_PER_MICRO = 1000
+_EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+# The units a pandas.Timestamp can have
+_PD_UNITS_PER_SECOND = {"s": 1, "ms": 1000, "us": 1000000, "ns": 1000000000}
 
 TimeZoneLike: TypeAlias = (
     TimeZone | str | datetime.tzinfo | datetime.datetime | pandas.Timestamp
@@ -460,17 +463,32 @@ def to_j_instant(dt: InstantLike | None) -> Instant | None:
             return _JDateTimeUtils.epochNanosToInstant(dt)
         elif isinstance(dt, str):
             return _JDateTimeUtils.parseInstant(dt)
-        elif isinstance(dt, datetime.datetime):
-            epoch_time = dt.timestamp()
-            epoch_sec = int(epoch_time)
-            nanos = int((epoch_time - epoch_sec) * _NANOS_PER_SECOND)
+        elif isinstance(dt, pandas.Timestamp):
+            # pandas.Timestamp is a subclass of datetime.datetime, so it must be checked first.
+            # Split the value in its own unit. Timestamp.value is in nanoseconds, so it raises an OverflowError for
+            # times before 1677 or after 2262.
+            dt64 = dt.to_datetime64()
+            unit, _ = numpy.datetime_data(dt64.dtype)
+            units_per_sec = _PD_UNITS_PER_SECOND[unit]
+            epoch_sec, rest = divmod(int(dt64.astype(numpy.int64)), units_per_sec)
+            nanos = rest * (_NANOS_PER_SECOND // units_per_sec)
             return _JInstant.ofEpochSecond(epoch_sec, nanos)
+        elif isinstance(dt, datetime.datetime):
+            # Use integer arithmetic. timestamp() returns a float, which can't hold every microsecond exactly.
+            if dt.utcoffset() is None:
+                # timestamp() is exact for whole seconds, and reads a naive datetime in the local time zone.
+                epoch_sec = int(dt.replace(microsecond=0).timestamp())
+                micros = dt.microsecond
+            else:
+                epoch_sec, remainder = divmod(
+                    dt - _EPOCH, datetime.timedelta(seconds=1)
+                )
+                micros = remainder.microseconds
+            return _JInstant.ofEpochSecond(epoch_sec, micros * _NANOS_PER_MICRO)
         elif isinstance(dt, numpy.datetime64):
             epoch_nanos = dt.astype("datetime64[ns]").astype(numpy.int64)
             epoch_sec, nanos = divmod(epoch_nanos, _NANOS_PER_SECOND)
             return _JInstant.ofEpochSecond(int(epoch_sec), int(nanos))
-        elif isinstance(dt, pandas.Timestamp):
-            return _JDateTimeUtils.epochNanosToInstant(dt.value)
         else:
             raise TypeError("Unsupported conversion: " + str(type(dt)) + " -> Instant")
     except TypeError as e:
@@ -573,8 +591,8 @@ def to_j_duration(dt: DurationLike | None) -> Duration | None:
         elif isinstance(dt, pandas.Timedelta):
             return _JDuration.ofNanos(dt.value)
         elif isinstance(dt, datetime.timedelta):
-            nanos = int((dt / datetime.timedelta(microseconds=1)) * _NANOS_PER_MICRO)
-            return _JDuration.ofNanos(nanos)
+            micros = dt // datetime.timedelta(microseconds=1)
+            return _JDuration.ofNanos(micros * _NANOS_PER_MICRO)
         elif isinstance(dt, numpy.timedelta64):
             nanos = int(dt.astype("timedelta64[ns]").astype(numpy.int64))
             return _JDuration.ofNanos(nanos)
