@@ -113,7 +113,7 @@ java_definition_table = TableDefinition(j_definition).table
 - [Write data to a real-time, in-memory table](../../../how-to-guides/table-publisher.md)
 - [Connect to a Kafka stream](../../../how-to-guides/data-import-export/kafka-stream.md)
 - [Use jpy](../../../how-to-guides/use-jpy.md)
-- [Data types in the Deephaven Python dtypes package](../../python/deephaven-python-types.md)
+- [Data types in the Deephaven Python dtypes module](../../python/deephaven-python-types.md)
 - [`function_generated_table`](./function_generated_table.md)
 - [`from_constituent_tables`](../partitioned-tables/from-constituent-tables.md)
 - [`from_partitioned_table`](../partitioned-tables/from-partitioned-table.md)
