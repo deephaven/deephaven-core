@@ -89,6 +89,10 @@ No [`sin`](/core/javadoc/io/deephaven/function/Numeric.html#sin(double)) overloa
 
 `PyObject` columns cannot be sorted. [`PyObject`](https://jpy.readthedocs.io/en/latest/_static/java-apidocs/org/jpy/PyObject.html) does not implement Java's `Comparable` interface, so [`sort`](../reference/table-operations/sort/sort.md) on a `PyObject` column fails with an error that the column is not a sortable type. To sort by these values, convert them to a Java type first, for example with a [cast](./casting.md) in an [`update`](../reference/table-operations/select/update.md) formula.
 
+### Joins
+
+Joins compare [`PyObject`](https://jpy.readthedocs.io/en/latest/_static/java-apidocs/org/jpy/PyObject.html) key values by identity, not by value. Two equal Python objects do not match unless they are the same object, even if their class defines `__eq__`. Most joins raise no error in this case, so missing matches are easy to overlook. To match by value, convert the keys to a Java type first, for example with a [cast](./casting.md), or join on a typed column. The last match column of an [`aj`](../reference/table-operations/join/aj.md) or [`raj`](../reference/table-operations/join/raj.md) cannot be a `PyObject` column, because it must have a sortable type. See [Exact and relational joins](./joins-exact-relational.md) and [Inexact, time-series, and range joins](./joins-timeseries-range.md).
+
 ### Performance
 
 `PyObject` columns are less performant than [Java primitive](./data-types.md#primitive-types) columns for two reasons:
@@ -208,8 +212,12 @@ source_meta = source.meta_table
 - [Use NumPy in Deephaven queries](./use-numpy.md)
 - [Triage errors](./triage-errors.md)
 - [Work with arrays](./work-with-arrays.md)
+- [Exact and relational joins](./joins-exact-relational.md)
+- [Inexact, time-series, and range joins](./joins-timeseries-range.md)
+- [`aj`](../reference/table-operations/join/aj.md)
 - [`empty_table`](../reference/table-operations/create/emptyTable.md)
 - [`meta_table`](../reference/table-operations/metadata/meta_table.md)
+- [`raj`](../reference/table-operations/join/raj.md)
 - [`sort`](../reference/table-operations/sort/sort.md)
 - [`update`](../reference/table-operations/select/update.md)
 - [`empty_table` Pydoc](/core/pydoc/code/deephaven.table_factory.html#deephaven.table_factory.empty_table)

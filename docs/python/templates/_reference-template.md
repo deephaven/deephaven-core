@@ -18,7 +18,7 @@ leftTable.aj(rightTable, columnsToMatch, columnsToAdd)
 <ParamTable>
 <Param name="rightTable" type="Table">
 
-The table data is added from.
+The right table. Data from this table is added to the left table.
 
 </Param>
 <Param name="columnsToMatch" type="String">
@@ -26,31 +26,32 @@ The table data is added from.
 <!-- ... for multiple types, e.g., String... -->
 <!-- [] for an array of values, e.g., String[] -->
 
-Columns from the left and right tables used to join on.
+The match conditions, as a comma-separated string.
 
-- `"A = B"` will join when column `A` from the left table matches column `B` from the right table.
-- `"X"` will join on column `X` from both the left and right table. Equivalent to `"X = X"`.
-- `"X, A = B"` will join when column `X` matches from both the left and right tables, and when column `A` from the left table matches column `B` from the right table.
+- `"X"` joins on exact or inexact matches between column `X` in both tables. Equivalent to `"X >= X"`.
+- `"A >= B"` joins on exact or inexact matches between column `A` in the left table and column `B` in the right table.
+- `"A > B"` joins only on inexact matches between column `A` in the left table and column `B` in the right table.
+- `"X = Y, A >= B"` joins on exact matches between `X` and `Y`, and on exact or inexact matches between `A` and `B`.
 
-The first `N-1` match columns are exactly matched. The last match column is used to find the key values from the right table that are closest to the values in the left table without going over.
+The last match column is the inexact match, and it cannot use `=`. Every other match column must match exactly.
 
 </Param>
 <Param name="columnsToAdd" type="String" optional>
 
 <!-- note optional marker above -->
 
-The columns from the right table to be added to the left table based on key:
+The columns from the right table to add to the left table:
 
-- `NULL` will add all columns from the right table to the left table.
-- `"X"` will add column `X` from the right table to the left table as column `X`.
-- `"Y = X"` will add column `X` from right table to left table and rename it to be `Y`.
+- Omitting this argument, or passing an empty string (`""`), adds all columns from the right table, except those with the same name as a left table match column.
+- `"X"` adds column `X` from the right table to the left table.
+- `"Y = X"` adds column `X` from the right table to the left table and renames it `Y`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing all of the rows and columns of the left table, plus additional columns containing data from the right table. For columns appended to the left table (`columnsToAdd`), row values equal the row values from the right table where the keys from the left table most closely match the keys from the right table, as defined above. If there is no matching key in the right table, appended row values are `NULL`.
+A new table containing all of the rows and columns of the left table, plus additional columns containing data from the right table. For each left table row, the appended values come from the right table row whose last match column is closest to the left table value without going over, among the rows whose other match columns are equal. If no right table row matches, the appended values are null.
 
 ## Examples
 

@@ -2,9 +2,32 @@
 title: natural_join
 ---
 
-`natural_join` joins data from a pair of tables - a left and right table - based upon one or more match columns. The match columns establish key identifiers in the left table that will be used to find data in the right table. Any data type which implements Java equality and hashCode can be used as a key.
+`natural_join` joins data from a pair of tables — a left and right table — based upon match columns. The match columns establish key identifiers in the left table that are used to find data in the right table.
 
-The output table contains all of the rows and columns of the left table plus additional columns containing data from the right table. For columns appended to the left table, row values equal the row values from the right table where the key values in the left and right tables are equal. If there is no matching key in the right table, appended row values are `NULL`. If there are multiple matches, the operation will fail by default but can be configured to match either the first or last matching row.
+Match columns can be of any data type. Null key values match each other.
+
+Keys that are objects are compared as follows:
+
+- **Java objects**, such as strings and `BigDecimal` values, match when Java's `equals` method returns true. For example, the `BigDecimal` values `1.0` and `1.00` do not match, because `equals` compares their scale.
+- **Custom Java objects** must implement consistent `equals` and `hashCode` methods.
+- **Python objects**, which are stored as [PyObjects](../../../how-to-guides/pyobjects.md), match only when both rows hold the same object, even if their class defines `__eq__`. To match by value, join on a typed column, such as a string or integer column.
+
+The output table contains all of the rows and columns of the left table plus additional columns containing data from the right table. By default:
+
+- If a left table row has no match in the right table, the added columns contain null values for that row.
+- If a left table row matches more than one right table row, the operation fails.
+- If a later update gives a left table row more than one match, the result table reports an error and stops updating.
+
+If either input table is [ticking](../../../conceptual/table-update-model.md), the result updates as rows are added, removed, or modified.
+
+Use the `type` parameter to change how missing and duplicate matches are handled.
+
+## When to use
+
+Use `natural_join` when each left table row needs data from at most one right table row.
+
+- To include every matching right table row, use [`join`](./join.md). It drops left table rows that have no match.
+- To require exactly one match for every left table row, use [`exact_join`](./exact-join.md).
 
 ## Syntax
 
@@ -22,51 +45,60 @@ left.natural_join(
 <ParamTable>
 <Param name="table" type="Table">
 
-The table data is added from (the right table).
+The right table. Data from this table is added to the left table.
 
 </Param>
 <Param name="on" type="str | Sequence[str]">
 
-Columns from the left and right tables used to join on.
+Columns from the left and right tables used to join on. Each pair of matched columns must have the same data type.
 
-- `["A = B"]` will join when column `A` from the left table matches column `B` from the right table.
-- `["X"]` will join on column `X` from both the left and right table. Equivalent to `"X = X"`.
-- `["X, A = B"]` will join when column `X` matches from both the left and right tables, and when column `A` from the left table matches column `B` from the right table.
+- `["A = B"]` joins when column `A` from the left table matches column `B` from the right table.
+- `["X"]` joins on column `X` from both the left and right tables. Equivalent to `["X = X"]`.
+- `["X", "A = B"]` joins when column `X` matches from both the left and right tables, and when column `A` from the left table matches column `B` from the right table.
+- `[]` treats every right table row as a match for every left table row. If the right table has more than one row, set `type` to `FIRST_MATCH` or `LAST_MATCH`.
 
 </Param>
 <Param name="joins" type="str | Sequence[str] | None" optional>
 
-Columns from the right table to be added to the left table based on key may be specified in this list:
+The columns from the right table to add to the left table:
 
-- `[]` will add all columns from the right table to the left table (default).
-- `["X"]` will add column `X` from the right table to the left table as column `X`.
-- `["Y = X"]` will add column `X` from right table to left table and rename it to be `Y`.
+- `None` (default) or `[]` adds all columns from the right table to the left table, except right table columns whose names match a left table column in `on`.
+- `["X"]` adds column `X` from the right table to the left table as column `X`.
+- `["Y = X"]` adds column `X` from the right table to the left table and renames it to `Y`.
+
+An added column cannot have the same name as a left table column. To avoid a conflict, rename the added column with `["Y = X"]`.
 
 </Param>
 <Param name="type" type="NaturalJoinType" optional>
 
-How to handle duplicate keys in the right table. If omitted, the default is to error on duplicates (`ERROR_ON_DUPLICATE`).
+How to handle duplicate and missing keys in the right table. The default is `ERROR_ON_DUPLICATE`.
 
-The following options are available:
+The following [`NaturalJoinType`](/core/pydoc/code/deephaven.table.html#deephaven.table.NaturalJoinType) options are available:
 
-- `ERROR_ON_DUPLICATE`: Throw an error if a duplicate right table row is found.
-- `FIRST_MATCH`: Match the first right table row and ignore later duplicates. This is equivalent to calling
-  [`first_by`](../group-and-aggregate/firstBy.md) on the right table's key columns before joining.
-- `LAST_MATCH`: Match the last right table row and ignore earlier duplicates. This is equivalent to calling
-  [`last_by`](../group-and-aggregate/lastBy.md) on the right table's key columns before joining.
-- `EXACTLY_ONE_MATCH`: Match exactly one right table row; throw an error if there are zero or more than one matches.
-  This is equivalent to [`exact_join`](./exact-join.md).
+- `ERROR_ON_DUPLICATE`: Throw an error if a left table row matches more than one right table row. Duplicate right table keys that match no left table row do not cause an error.
+- `FIRST_MATCH`: Match the first right table row and ignore later duplicates.
+- `LAST_MATCH`: Match the last right table row and ignore earlier duplicates.
+- `EXACTLY_ONE_MATCH`: Match exactly one right table row. Throw an error if a left table row has no match or more than one match. This is equivalent to [`exact_join`](./exact-join.md).
+
+For most right tables, `FIRST_MATCH` and `LAST_MATCH` are equivalent to calling [`first_by`](../group-and-aggregate/firstBy.md) or [`last_by`](../group-and-aggregate/lastBy.md) on the right table's key columns before joining.
+
+The exception is a right table that is a [blink table](../../../conceptual/table-types.md#specialization-3-blink):
+
+- `natural_join` matches only the rows from the current update cycle.
+- [`first_by`](../group-and-aggregate/firstBy.md) and [`last_by`](../group-and-aggregate/lastBy.md) cover [all rows seen since the aggregation started](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables).
+
+To keep matches across cycles, call [`first_by`](../group-and-aggregate/firstBy.md) or [`last_by`](../group-and-aggregate/lastBy.md) on the right table's key columns before joining.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing all of the rows and columns of the left table, plus additional columns containing data from the right table. For columns appended to the left table, row values equal the row values from the right table where the key values in the left and right tables are equal. If there is no matching key in the right table, appended row values are `NULL`.
+A new table containing all of the rows and columns of the left table, plus additional columns containing data from the right table. In each row, the added columns contain the values from the matching right table row. The `type` parameter controls what happens when a left table row has no match or more than one match.
 
 ## Examples
 
-In the following example, the left and right tables are joined on a matching column named `DeptID`.
+The following example joins the left and right tables on the match column `DeptID`. The `DeptID` values for Rogers and DelaCruz have no match in the right table, so the added columns contain null values in those rows.
 
 ```python order=left,right,result
 from deephaven import new_table
@@ -109,7 +141,7 @@ right = new_table(
 result = left.natural_join(table=right, on=["DeptID"])
 ```
 
-If the right table has columns that need renaming due to an initial name match, a new column name can be supplied in the third argument of the join. In the following example, `Telephone` in the right table is renamed to `DeptTelephone`.
+If a column added from the right table has the same name as a left table column, the join fails with a name conflict. To avoid the conflict, give the column a new name in the `joins` argument. The following example renames the right table's `Telephone` column to `DeptTelephone`.
 
 ```python order=left,right,result
 from deephaven import new_table
@@ -150,11 +182,11 @@ right = new_table(
 )
 
 result = left.natural_join(
-    table=right, on=["DeptID"], joins=["DeptName, DeptTelephone = Telephone"]
+    table=right, on=["DeptID"], joins=["DeptName", "DeptTelephone = Telephone"]
 )
 ```
 
-In some cases, the matching columns have different names in the left and right table. Below, the left table has a column named `DeptNumber` that needs to be matched to the column `DeptID` in the right table. To perform this match, the second argument needs the name of each column in the left and right tables.
+In some cases, the match columns have different names in the left and right tables. In the following example, the `DeptNumber` column in the left table corresponds to the `DeptID` column in the right table. To match them, the `on` argument names both columns, with the left table's column first: `"DeptNumber = DeptID"`.
 
 ```python order=left,right,result
 from deephaven import new_table
@@ -197,41 +229,44 @@ right = new_table(
 result = left.natural_join(
     table=right,
     on=["DeptNumber = DeptID"],
-    joins=["DeptName, DeptTelephone = Telephone"],
+    joins=["DeptName", "DeptTelephone = Telephone"],
 )
 ```
 
-Handling duplicate right table rows can be done by specifying the `type` parameter. In the following example, the `FIRST_MATCH` option is used to match the first right table rows and ignore later duplicates.
+To handle duplicate right table rows, specify the `type` parameter. In the following example, each key appears twice in the right table. `FIRST_MATCH` matches the first right table row for each key, and `LAST_MATCH` matches the last.
 
-```python order=left,right,result
+```python order=left,right,result_first,result_last
 from deephaven import empty_table
 from deephaven.table import NaturalJoinType
 
-left = empty_table(5).update(["l_key = ii % 5", "l_index=ii"])
-right = empty_table(10).update(["r_key = ii % 5", "r_index=ii"])
+left = empty_table(5).update(["LeftKey = ii % 5", "LeftIndex = ii"])
+right = empty_table(10).update(["RightKey = ii % 5", "RightIndex = ii"])
 
-result = left.natural_join(
-    table=right, on=["l_key = r_key"], type=NaturalJoinType.FIRST_MATCH
+result_first = left.natural_join(
+    table=right, on=["LeftKey = RightKey"], type=NaturalJoinType.FIRST_MATCH
 )
-```
-
-In the following example, the `LAST_MATCH` option is used to match the last right table rows and ignore earlier duplicates.
-
-```python order=left,right,result
-from deephaven import empty_table
-from deephaven.table import NaturalJoinType
-
-left = empty_table(5).update(["l_key = ii % 5", "l_index=ii"])
-right = empty_table(10).update(["r_key = ii % 5", "r_index=ii"])
-
-result = left.natural_join(
-    table=right, on=["l_key = r_key"], type=NaturalJoinType.LAST_MATCH
+result_last = left.natural_join(
+    table=right, on=["LeftKey = RightKey"], type=NaturalJoinType.LAST_MATCH
 )
 ```
 
 ## Related documentation
 
+- [Incremental update model](../../../conceptual/table-update-model.md)
+- [Table types](../../../conceptual/table-types.md)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
-- [Joins: Exact and Relational](../../../how-to-guides/joins-exact-relational.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#naturalJoin(TABLE,java.lang.String))
-- [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.natural_join)
+- [Choose a join method](../../../how-to-guides/joins-exact-relational.md#which-method-should-you-use)
+- [Exact and relational joins](../../../how-to-guides/joins-exact-relational.md)
+- [Inexact, time-series, and range joins](../../../how-to-guides/joins-timeseries-range.md)
+- [Handle PyObjects in tables](../../../how-to-guides/pyobjects.md)
+- [`empty_table`](../create/emptyTable.md)
+- [`exact_join`](./exact-join.md)
+- [`first_by`](../group-and-aggregate/firstBy.md)
+- [`int_col`](../create/intCol.md)
+- [`join`](./join.md)
+- [`last_by`](../group-and-aggregate/lastBy.md)
+- [`new_table`](../create/newTable.md)
+- [`string_col`](../create/stringCol.md)
+- [`update`](../select/update.md)
+- [`natural_join` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.natural_join)
+- [`NaturalJoinType` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.NaturalJoinType)

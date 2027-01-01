@@ -2,54 +2,79 @@
 title: exactJoin
 ---
 
-`exactJoin` joins data from a pair of tables - a left and right table - based upon a set of match columns (`columnsToMatch`). The match columns establish key identifiers in the left table that will be used to find data in the right table. Any data types can be chosen as keys, and keys can be constructed from multiple values.
+`exactJoin` joins data from a pair of tables — a left and right table — based on a set of match columns (`columnsToMatch`). The values in the match columns form a key, which is used to find the matching row in the right table. A key can consist of multiple match columns.
 
-The output table contains all of the rows and columns of the left table plus additional columns containing data from the right table. For columns appended to the left table (`columnsToAdd`), row values equal the row values from the right table where the key values in the left and right tables are equal. If there are zero or multiple matches, the operation will fail.
+Match columns can be of any data type, but each left match column must have the same data type as its corresponding right match column. Null key values match each other.
+
+Custom objects used as keys must implement consistent `equals` and `hashCode` methods.
+
+Every row in the left table must match exactly one row in the right table:
+
+- If any left row has no match or more than one match, the operation fails.
+- If a later update to either table leaves a left row without exactly one match, the result table reports an error and stops updating.
+
+Right table rows that match no left row are ignored.
+
+If either input table is [ticking](../../../conceptual/table-update-model.md), the result updates as rows are added, removed, or modified.
+
+## When to use
+
+Use `exactJoin` when every left table row must have exactly one matching right table row and any other result is an error.
+
+- To keep left table rows that have no match, use [`naturalJoin`](./natural-join.md). By default, it fills the added columns with null values for those rows.
+- To accept more than one match, use [`naturalJoin`](./natural-join.md) with `joinType` set to `FIRST_MATCH` or `LAST_MATCH`, or use [`join`](./join.md) to include every matching row.
 
 ## Syntax
 
-```
+```groovy syntax
 leftTable.exactJoin(rightTable, columnsToMatch)
 leftTable.exactJoin(rightTable, columnsToMatch, columnsToAdd)
 ```
+
+The three-argument form also accepts `columnsToMatch` as a collection of [`JoinMatch`](/core/javadoc/io/deephaven/api/JoinMatch.html) objects and `columnsToAdd` as a collection of [`JoinAddition`](/core/javadoc/io/deephaven/api/JoinAddition.html) objects. Pass both arguments as strings or both as collections. Strings and collections that name the same columns produce the same result.
+
+Collections are useful when a query builds the column lists in code. To convert a list of strings, pass it to the `from` method of [`JoinMatch`](/core/javadoc/io/deephaven/api/JoinMatch.html) or [`JoinAddition`](/core/javadoc/io/deephaven/api/JoinAddition.html).
 
 ## Parameters
 
 <ParamTable>
 <Param name="rightTable" type="Table">
 
-The table data is added from.
+The right table. Data from this table is added to the left table.
 
 </Param>
-<Param name="columnsToMatch" type="String">
+<Param name="columnsToMatch" type="String | Collection<? extends JoinMatch>">
 
 Columns from the left and right tables used to join on.
 
-- `"A = B"` will join when column `A` from the left table matches column `B` from the right table.
-- `"X"` will join on column `X` from both the left and right table. Equivalent to `"X = X"`.
-- `"X, A = B"` will join when column `X` matches from both the left and right tables, and when column `A` from the left table matches column `B` from the right table.
+- `"A = B"` joins when column `A` from the left table matches column `B` from the right table.
+- `"X"` joins on column `X` from both the left and right tables. Equivalent to `"X = X"`.
+- `"X, A = B"` joins when column `X` matches from both the left and right tables, and when column `A` from the left table matches column `B` from the right table.
+- An empty string (`""`) or an empty collection matches every left table row to the right table's single row. The operation fails if the right table does not have exactly one row, unless the left table is empty.
 
 </Param>
-<Param name="columnsToAdd" type="String">
+<Param name="columnsToAdd" type="String | Collection<? extends JoinAddition>" optional>
 
-The columns from the right table to be added to the left table based on key.
+The columns from the right table to add to the left table:
 
-- `NULL` will add all columns from the right table to the left table.
-- `"X"` will add column `X` from the right table to the left table as column `X`.
-- `"Y = X"` will add column `X` from right table to left table and rename it to be `Y`.
+- An empty string (`""`), an empty collection, or an omitted argument adds all columns from the right table, except those whose names match a left table column in `columnsToMatch`. A right table match column with a different name, such as `DeptID` in `"DeptNumber = DeptID"`, is added.
+- `"X"` adds column `X` from the right table to the left table as column `X`.
+- `"Y = X"` adds column `X` from the right table to the left table and renames it to `Y`.
+
+An added column cannot have the same name as a left table column. To avoid a conflict, rename the added column with `"Y = X"`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing all of the rows and columns of the left table plus additional columns containing data from the right table. For columns appended to the left table (`columnsToAdd`), row values equal the row values from the right table where the key values in the left and right tables are equal.
+A new table containing all of the rows and columns of the left table plus additional columns containing data from the right table. In each row, the added columns contain the values from the matching right table row.
 
 ## Examples
 
-In the following example, the left and right tables are joined by the matching column, `DeptID`.
+The following example joins the left and right tables on the match column `DeptID`.
 
-```groovy order=left,right,result
+```groovy test-set=1 order=left,right,result
 left = newTable(
     stringCol("LastName", "Rafferty", "Jones", "Steiner", "Robins", "Smith"),
     intCol("DeptID", 31, 33, 33, 34, 34),
@@ -65,47 +90,37 @@ right = newTable(
 result = left.exactJoin(right, "DeptID")
 ```
 
-If the right table has columns that need renaming due to an initial name match, a new column name can be supplied in the third argument of the join. In the following example, `Telephone` is renamed to `DeptTelephone`.
+The right table's row for `DeptID` 35 matches no left row, so it does not appear in the result. If the left table had a row with a `DeptID` that is not in the right table, such as 36, the operation would fail.
 
-```groovy order=left,right,result
-left = newTable(
-    stringCol("LastName", "Rafferty", "Jones", "Steiner", "Robins", "Smith"),
-    intCol("DeptID", 31, 33, 33, 34, 34),
-    stringCol("Telephone", "(303) 555-0162", "(303) 555-0149", "(303) 555-0184", "(303) 555-0125", ""),
-)
+In the following example, both tables have a `Telephone` column, so adding the right table's column under its own name would fail. The `columnsToAdd` argument adds it to the result as `DeptTelephone` instead. The example first uses [`renameColumns`](../select/rename-columns.md) to create the name conflict.
 
-right = newTable(
-    intCol("DeptID", 31, 33, 34, 35),
-    stringCol("DeptName", "Sales", "Engineering", "Clerical", "Marketing"),
-    stringCol("Telephone", "(303) 555-0136", "(303) 555-0162", "(303) 555-0175", "(303) 555-0171")
-)
+```groovy test-set=1 order=rightRenamed,result
+rightRenamed = right.renameColumns("Telephone = DeptTelephone")
 
-
-result = left.exactJoin(right, "DeptID", "DeptName, DeptTelephone = Telephone")
+result = left.exactJoin(rightRenamed, "DeptID", "DeptName, DeptTelephone = Telephone")
 ```
 
-In some cases, the matching columns have different names in the left and right table. Below, the left table has a column named `DeptNumber` that needs to be matched to the column `DeptID` in the right table. To perform this match, the second argument needs the name of each column in the left and right tables.
+The match columns can have different names in the left and right tables. The following example matches the left table's `DeptNumber` column to the right table's `DeptID` column. To perform this match, the `columnsToMatch` argument must name both columns: `"DeptNumber = DeptID"`.
 
-```groovy order=left,right,result
-left = newTable(
-    stringCol("LastName", "Rafferty", "Jones", "Steiner", "Robins", "Smith"),
-    intCol("DeptNumber", 31, 33, 33, 34, 34),
-    stringCol("Telephone", "(303) 555-0162", "(303) 555-0149", "(303) 555-0184", "(303) 555-0125", ""),
-)
+```groovy test-set=1 order=leftRenamed,result
+leftRenamed = left.renameColumns("DeptNumber = DeptID")
 
-right = newTable(
-    intCol("DeptID", 31, 33, 34, 35),
-    stringCol("DeptName", "Sales", "Engineering", "Clerical", "Marketing"),
-    stringCol("Telephone", "(303) 555-0136", "(303) 555-0162", "(303) 555-0175", "(303) 555-0171")
-)
-
-result = left.exactJoin(right, "DeptNumber = DeptID", "DeptName, DeptTelephone = Telephone")
+result = leftRenamed.exactJoin(right, "DeptNumber = DeptID", "DeptName")
 ```
 
 ## Related documentation
 
-- [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
+- [Incremental update model](../../../conceptual/table-update-model.md)
+- [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
 - [Choose a join method](../../../how-to-guides/joins-exact-relational.md#which-method-should-you-use)
 - [Exact and relational joins](../../../how-to-guides/joins-exact-relational.md)
-- [Time series and range joins](../../../how-to-guides/joins-timeseries-range.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#exactJoin(TABLE,java.lang.String))
+- [Inexact, time-series, and range joins](../../../how-to-guides/joins-timeseries-range.md)
+- [`intCol`](../create/intCol.md)
+- [`join`](./join.md)
+- [`naturalJoin`](./natural-join.md)
+- [`newTable`](../create/newTable.md)
+- [`renameColumns`](../select/rename-columns.md)
+- [`stringCol`](../create/stringCol.md)
+- [`exactJoin` Javadoc](/core/javadoc/io/deephaven/api/TableOperations.html#exactJoin(TABLE,java.lang.String))
+- [`JoinAddition` Javadoc](/core/javadoc/io/deephaven/api/JoinAddition.html)
+- [`JoinMatch` Javadoc](/core/javadoc/io/deephaven/api/JoinMatch.html)

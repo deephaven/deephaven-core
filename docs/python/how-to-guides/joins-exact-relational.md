@@ -75,7 +75,9 @@ Besides the two tables, these operations take two main arguments. Each is a colu
 - `on`: The key columns to match. Required for `exact_join` and `natural_join`. Optional for `join` and the outer joins, which pair every left row with every right row when `on` is omitted.
 - `joins` (optional): The columns from the right table to add to the left table. If omitted, the join adds every right table column except those whose names match a left table column in `on`. A right table match column with a different name from its left table match column, such as `DeptID` in `"DeptNumber = DeptID"`, is added.
 
-A key column can be of any data type, but each pair of matched columns in the left and right tables _must_ have the same data type. Custom objects used as keys must implement consistent equality and hash codes.
+A key column can be of any data type, but each pair of matched columns in the left and right tables _must_ have the same data type. Null key values match each other. Custom Java objects used as keys must implement consistent `equals` and `hashCode` methods.
+
+Python objects, which are stored as [PyObjects](./pyobjects.md), match only when both rows hold the same object, even if their class defines `__eq__`. To match by value, join on a typed column, such as a string or integer column.
 
 ### Match columns with different names
 
@@ -206,7 +208,7 @@ result = departments.join(table=employees, on=["DeptID"])
 ### `left_outer_join`
 
 > [!NOTE]
-> This table operation is currently experimental. The API may change in the future.
+> This table operation is experimental. The API may change in the future.
 
 The output table from a [`left_outer_join`](../reference/table-operations/join/left-outer-join.md) contains every row that `join` would produce, plus each left-table row that has no match, with null values in the right table's columns. In this example, Marketing appears with null employee columns:
 
@@ -219,7 +221,7 @@ result = left_outer_join(l_table=departments, r_table=employees, on=["DeptID"])
 ### `full_outer_join`
 
 > [!NOTE]
-> This table operation is currently experimental. The API may change in the future.
+> This table operation is experimental. The API may change in the future.
 
 The output table from a [`full_outer_join`](../reference/table-operations/join/full-outer-join.md) contains every row that `left_outer_join` would produce, plus each right-table row that has no match, with null values in the left table's columns. In this example, Marketing appears with null employee columns, and Rogers and DelaCruz appear with null department names:
 
@@ -331,6 +333,7 @@ result = multijoin_table.table
 ## Related documentation
 
 - [Inexact, time-series, and range joins](./joins-timeseries-range.md)
+- [Handle PyObjects in tables](./pyobjects.md)
 - [`exact_join`](../reference/table-operations/join/exact-join.md)
 - [`full_outer_join`](../reference/table-operations/join/full-outer-join.md)
 - [`join`](../reference/table-operations/join/join.md)

@@ -47,10 +47,10 @@ The third argument is optional:
 
 #### Match columns with different names
 
-The match columns of two tables often don't have identical names. The following example joins the left and right tables on `ColumnToMatchLeft` and `ColumnToMatchRight`:
+The match columns of two tables often don't have identical names. The following example joins the left and right tables on `ColumnToMatchLeft` and `ColumnToMatchRight`. The inexact match column needs an inequality rather than `=`. Use `>=` or `>` for [`aj`](../reference/table-operations/join/aj.md), as shown here, and `<=` or `<` for [`raj`](../reference/table-operations/join/raj.md):
 
 ```groovy syntax
-result = leftTable.joinMethod(rightTable, "ColumnToMatchLeft = ColumnToMatchRight", "ColumnsToJoin")
+result = leftTable.joinMethod(rightTable, "ColumnToMatchLeft >= ColumnToMatchRight", "ColumnsToJoin")
 ```
 
 #### Rename joined columns

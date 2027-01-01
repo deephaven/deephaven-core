@@ -66,7 +66,7 @@ Besides the two tables, these operations take two main arguments. Each is a `Str
 - `columnsToMatch`: The key columns to match. Required for `exactJoin`, `naturalJoin`, and the outer joins. [`join`](../reference/table-operations/join/join.md) can omit it, as in `leftTable.join(rightTable)`, which pairs every left row with every right row. For [`leftOuterJoin`](../reference/table-operations/join/left-outer-join.md) and [`fullOuterJoin`](../reference/table-operations/join/full-outer-join.md), an empty string (`""`) has the same effect.
 - `columnsToAdd` (optional): The columns from the right table to add to the left table. If omitted, the join adds every right table column except those whose names match a left table column in `columnsToMatch`. A right table match column with a different name from its left table match column, such as `DeptID` in `"DeptNumber = DeptID"`, is added.
 
-A key column can be of any data type, but each pair of matched columns in the left and right tables _must_ have the same data type. Custom objects used as keys must implement consistent `equals` and `hashCode` methods.
+A key column can be of any data type, but each pair of matched columns in the left and right tables _must_ have the same data type. Null key values match each other. Custom objects used as keys must implement consistent `equals` and `hashCode` methods.
 
 ### Match columns with different names
 
@@ -160,7 +160,7 @@ result = departments.join(employees, "DeptID")
 ### `leftOuterJoin`
 
 > [!NOTE]
-> This table operation is currently experimental. The API may change in the future.
+> This table operation is experimental. The API may change in the future.
 
 The output table from a [`leftOuterJoin`](../reference/table-operations/join/left-outer-join.md) contains every row that `join` would produce, plus each left-table row that has no match, with null values in the right table's columns. In this example, Marketing appears with null employee columns:
 
@@ -173,7 +173,7 @@ result = OuterJoinTools.leftOuterJoin(departments, employees, "DeptID")
 ### `fullOuterJoin`
 
 > [!NOTE]
-> This table operation is currently experimental. The API may change in the future.
+> This table operation is experimental. The API may change in the future.
 
 The output table from a [`fullOuterJoin`](../reference/table-operations/join/full-outer-join.md) contains every row that `leftOuterJoin` would produce, plus each right-table row that has no match, with null values in the left table's columns. In this example, Marketing appears with null employee columns, and Rogers and DelaCruz appear with null department names:
 
