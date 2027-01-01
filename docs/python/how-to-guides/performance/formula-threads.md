@@ -180,14 +180,15 @@ Which context the nested operations get depends on whether a user context is ope
 - If no user [`ExecutionContext`](../../conceptual/execution-context.md) is open, [`select`](../../reference/table-operations/select/select.md) and [`update`](../../reference/table-operations/select/update.md) use a newly created context.
 - If a user [`ExecutionContext`](../../conceptual/execution-context.md) is open, the engine uses that context for evaluation, and table operations inside the formula work.
 
-The newly created context uses the source table's [update graph](../../conceptual/dag.md#update-graph-cycles), so nested operations still run on the thread pools described above. It has no [query scope](../query-scope.md), no query library, and no query compiler, so:
+The newly created context uses the source table's [update graph](../../conceptual/dag.md#update-graph-cycles), so nested operations still run on the thread pools described above. It has no [query scope](../query-scope.md) and no query library, so:
 
 - Formulas cannot see your variables or use your imported classes and functions.
-- Any table operation that compiles a formula or other code fails. This includes [`where`](../../reference/table-operations/filter/where.md), [`select`](../../reference/table-operations/select/select.md), and [`update`](../../reference/table-operations/select/update.md) with a formula, and some [exact and relational joins](../joins-exact-relational.md), [time-series joins](../joins-timeseries-range.md), [aggregations](../../conceptual/aggregations.md), and [sorts](../sort.md).
+- Most table operations that evaluate a [query string](../query-string-overview.md) fail. This includes most [`where`](../../reference/table-operations/filter/where.md) filters, [`select`](../../reference/table-operations/select/select.md), and [`update`](../../reference/table-operations/select/update.md) with a formula, and [`agg.formula`](../../reference/table-operations/group-and-aggregate/AggFormula.md) aggregations.
+- Table operations that do not evaluate query strings work. These include [sorts](../sort.md), [exact and relational joins](../joins-exact-relational.md), [time-series joins](../joins-timeseries-range.md), and most [aggregations](../../conceptual/aggregations.md).
 
 [Partitioned table](../partitioned-tables.md) [`transform`](../../reference/table-operations/partitioned-tables/transform.md) follows the same rule. It uses the enclosing context only when that context is a user context.
 
-When a transform function runs table operations, create a user context with [`make_user_exec_ctx`](/core/pydoc/code/deephaven.execution_context.html#deephaven.execution_context.make_user_exec_ctx) before you call [`transform`](../../reference/table-operations/partitioned-tables/transform.md). Create it outside the function, because a context created inside the function copies the limited context the function runs in. Then open it in one of these ways:
+When a transform function runs table operations that evaluate query strings, create a user context with [`make_user_exec_ctx`](/core/pydoc/code/deephaven.execution_context.html#deephaven.execution_context.make_user_exec_ctx) before you call [`transform`](../../reference/table-operations/partitioned-tables/transform.md). Create it outside the function, because a context created inside the function copies the limited context the function runs in. Then open it in one of these ways:
 
 - Open it in a `with` block around the [`transform`](../../reference/table-operations/partitioned-tables/transform.md) call.
 - Open it inside the function with a `with ctx:` block, where `ctx` is the context you created outside the function.
@@ -250,9 +251,11 @@ You can't use [`view`](../../reference/table-operations/select/view.md) or [`upd
 - [Partitioned tables](../partitioned-tables.md)
 - [Periodic Update Graph](../../conceptual/periodic-update-graph-configuration.md)
 - [Query scope](../query-scope.md)
+- [Query string overview](../query-string-overview.md)
 - [Sort table data](../sort.md)
 - [Track processing time and measure latency](track-processing-time.md)
 - [What is Barrage?](../../conceptual/what-is-barrage.md)
+- [`agg.formula`](../../reference/table-operations/group-and-aggregate/AggFormula.md)
 - [`Barrier`](../../reference/query-language/types/Barrier.md)
 - [`ConcurrencyControl`](../../reference/query-language/types/ConcurrencyControl.md)
 - [`empty_table`](../../reference/table-operations/create/emptyTable.md)

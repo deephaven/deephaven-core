@@ -104,7 +104,7 @@ The `table` [blink table](./table-types.md#specialization-3-blink) now receives 
 
 A [partitioned table transform](../how-to-guides/partitioned-tables.md#transform) can do deferred work: if a new partition arrives later, the engine re-evaluates the transform closure for that partition.
 
-Operations that record a context for later work don't record a systemic one. Because the script session's context is systemic, the [`transform`](../reference/table-operations/partitioned-tables/transform.md) overload that takes no [`ExecutionContext`](/core/javadoc/io/deephaven/engine/context/ExecutionContext.html) argument doesn't record it for that deferred work. The closure then runs without access to the query library, [query scope](../how-to-guides/query-scope.md), or query compiler unless it opens an execution context itself.
+Operations that record a context for later work don't record a systemic one. Because the script session's context is systemic, the [`transform`](../reference/table-operations/partitioned-tables/transform.md) overload that takes no [`ExecutionContext`](/core/javadoc/io/deephaven/engine/context/ExecutionContext.html) argument doesn't record it for that deferred work. The closure then runs without access to the query library or [query scope](../how-to-guides/query-scope.md) unless it opens an execution context itself. Without them, most table operations that evaluate [query strings](../how-to-guides/query-string-overview.md), such as [`update`](../reference/table-operations/select/update.md) and [`where`](../reference/table-operations/filter/where.md), fail.
 
 A [`timeTable`](../reference/table-operations/create/timeTable.md) starts empty, so in the following code every partition arrives after [`transform`](../reference/table-operations/partitioned-tables/transform.md) is set up, and each call to `maxDate` is deferred work:
 
@@ -283,6 +283,7 @@ eventDrivenGraph.requestRefresh()
 - [Create an empty table](../how-to-guides/new-and-empty-table.md#emptytable)
 - [Partitioned tables](../how-to-guides/partitioned-tables.md)
 - [Query scope](../how-to-guides/query-scope.md)
+- [Query string overview](../how-to-guides/query-string-overview.md)
 - [Time tables](../how-to-guides/time-table.md)
 - [`CumMax`](../reference/table-operations/update-by-operations/cum-max.md)
 - [`dropColumns`](../reference/table-operations/select/drop-columns.md)
@@ -294,6 +295,7 @@ eventDrivenGraph.requestRefresh()
 - [`update`](../reference/table-operations/select/update.md)
 - [`updateBy`](../reference/table-operations/update-by-operations/updateBy.md)
 - [`updateView`](../reference/table-operations/select/update-view.md)
+- [`where`](../reference/table-operations/filter/where.md)
 - [`ExecutionContext` Javadoc](/core/javadoc/io/deephaven/engine/context/ExecutionContext.html)
 - [`PartitionedTable` Javadoc](/core/javadoc/io/deephaven/engine/table/PartitionedTable.html)
 - [`PeriodicUpdateGraph` Javadoc](/core/javadoc/io/deephaven/engine/updategraph/impl/PeriodicUpdateGraph.html)
