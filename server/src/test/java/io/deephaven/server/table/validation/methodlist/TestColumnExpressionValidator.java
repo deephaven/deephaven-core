@@ -24,7 +24,11 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.validation.ColumnExpressionValidator;
 import io.deephaven.engine.validation.MethodInvocationValidator;
 import io.deephaven.plugin.type.ObjectTypeLookup;
+import io.deephaven.proto.backplane.grpc.CompareCondition;
+import io.deephaven.proto.backplane.grpc.Condition;
 import io.deephaven.proto.backplane.grpc.FilterTableRequest;
+import io.deephaven.proto.backplane.grpc.Reference;
+import io.deephaven.proto.backplane.grpc.Value;
 import io.deephaven.server.session.SessionState;
 import io.deephaven.server.table.ops.FilterTableGrpcImpl;
 import io.deephaven.server.table.validation.*;
@@ -1119,6 +1123,66 @@ public class TestColumnExpressionValidator {
         if (ran != null) {
             mismatches.add(scenario + ": validator approved and the hidden code ran: " + ran);
         }
+    }
+
+    /**
+     * A structured comparison is printed and classified by WhereFilterFactory as a match filter. Its string does not
+     * convert to an Instant, so the filter fails over to compiling the expression, which the validator must see.
+     */
+    @Test
+    public void testStructuredMatchFailoverIsValidated() {
+        final Table input = TableTools.emptyTable(1).update("T = DateTimeUtils.epochNanosToInstant(0)");
+        final FilterTableRequest request = FilterTableRequest.newBuilder()
+                .addFilters(Condition.newBuilder().setCompare(CompareCondition.newBuilder()
+                        .setOperation(CompareCondition.CompareOperation.EQUALS)
+                        .setLhs(Value.newBuilder().setReference(Reference.newBuilder().setColumnName("T")))
+                        .setRhs(Value.newBuilder().setLiteral(
+                                io.deephaven.proto.backplane.grpc.Literal.newBuilder().setStringValue("x")))))
+                .build();
+
+        final List<String> mismatches = new ArrayList<>();
+        final List<Map.Entry<String, ColumnExpressionValidator>> validators = List.of(
+                Map.entry("method_name", new MethodNameColumnExpressionValidator()),
+                Map.entry("parsed", ExpressionValidatorModule
+                        .getParsingColumnExpressionValidatorFromConfiguration(Configuration.getInstance())),
+                Map.entry("parsed empty", new ParsingColumnExpressionValidator(Set.of())));
+        for (final Map.Entry<String, ColumnExpressionValidator> named : validators) {
+            final List<String> seen = new ArrayList<>();
+            final ColumnExpressionValidator recording = new ColumnExpressionValidator() {
+                @Override
+                public WhereFilter[] validateSelectFilters(final String[] conditionalExpressions,
+                        final TableDefinition definition) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void validateColumnExpressions(final SelectColumn[] selectColumns,
+                        final String[] originalExpressions, final TableDefinition definition) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void validateConditionFilters(final List<ConditionFilter> conditionFilters,
+                        final TableDefinition definition) {
+                    conditionFilters.forEach(filter -> seen.add(filter.toString()));
+                    named.getValue().validateConditionFilters(conditionFilters, definition);
+                }
+            };
+            final FilterTableGrpcImpl filterTableGrpc =
+                    new FilterTableGrpcImpl(new TableServiceContextualAuthWiring.AllowAll(), recording);
+            String outcome;
+            try {
+                outcome = "size " + filterTableGrpc.create(request, List.of(SessionState.wrapAsExport(input))).size();
+            } catch (IllegalStateException e) {
+                outcome = "rejected";
+            }
+            final String expected = named.getKey().equals("parsed empty") ? "rejected" : "size 0";
+            if (!seen.equals(List.of("T == \"x\"")) || !outcome.equals(expected)) {
+                mismatches.add(named.getKey() + ": validator saw " + seen + ", " + outcome + "; expected [T == \"x\"], "
+                        + expected);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
     }
 
     @Test
