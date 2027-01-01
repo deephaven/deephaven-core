@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.table.impl.lang;
 
+import com.github.javaparser.StaticJavaParser;
 import groovy.lang.Closure;
 import io.deephaven.base.Pair;
 import io.deephaven.base.testing.JMockRule;
@@ -587,6 +588,26 @@ public class TestQueryLanguageParser {
             }
         }
         assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * The parser translates escapes and removes comments, so no formula reaches the last check that nothing javac would
+     * translate remains in the printed source. Parse without either step to reach it: the printer keeps a comment on a
+     * cast type.
+     */
+    @Test
+    public void testPrintedSourceWithUnicodeEscapeIsRejected() throws QueryLanguageParseException {
+        final QueryLanguageParser parser = new QueryLanguageParser("myString", packageImports, classImports,
+                staticImports, variables, variableParameterizedTypes, null, null, true, false,
+                PyCallableWrapperDummyImpl.class.getName(), null);
+
+        assertEquals(String.class, parser.printExpression(StaticJavaParser.parseExpression("(String) myString"),
+                QueryLanguageParser.VisitArgs.create()));
+
+        final IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> parser.printExpression(StaticJavaParser.parseExpression("(/* \\u0041 */ String) myString"),
+                        QueryLanguageParser.VisitArgs.create()));
+        assertTrue(e.getMessage(), e.getMessage().startsWith("Generated source contains a unicode escape"));
     }
 
     @Test

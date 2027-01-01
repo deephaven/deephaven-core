@@ -326,36 +326,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions =
                     ShiftedColumnsFactory.getShiftedColumnDefinitions(expr);
 
-            WrapperNode wrapperNode = new WrapperNode(expr);
-            expr.setParentNode(wrapperNode);
-
-            Class<?> type = expr.accept(this, printer);
-
-            if (type == null) {
-                throw new IllegalStateException("Parser returned null type!");
-            }
-
-            if (type == NULL_CLASS) {
-                type = Object.class;
-            }
-
+            final Class<?> type = printExpression(expr, printer);
             final String printedSource = printer.builder.toString();
-            // javac translates unicode escapes before lexing; the parser already has, so none may remain.
-            JavaLiterals.requireNoUnicodeEscape(printedSource);
-
-            if (VERIFY_AST_CHANGES) {
-                final Node parsedNode = wrapperNode.getChildNodes().get(0);
-                parsedNode.setParentNode(null); // LexicalPreservingPrinter crashes on WrapperNode.
-                final String parserExpressionDumped = LexicalPreservingPrinter.print(parsedNode);
-
-                // Compare the output from the LexicalPreservingPrinter (after modifying the AST) with the
-                // output from the printer to ensure behavior is the same:
-                if (!parserExpressionDumped.equals(printedSource)) {
-                    throw new ParserVerificationFailure("Expression changed!\n" +
-                            "    Original printer result : " + printedSource + ".\n" +
-                            "    Printed AST expression  : " + parserExpressionDumped);
-                }
-            }
 
             if (verifyIdempotence) {
                 try {
@@ -419,6 +391,48 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
             throw newException;
         }
+    }
+
+    /**
+     * Converts {@code expr} and prints the result into {@code printer}.
+     *
+     * @param expr the parsed expression
+     * @param printer receives the converted source
+     * @return the expression's type
+     */
+    @VisibleForTesting
+    Class<?> printExpression(final Expression expr, final VisitArgs printer) {
+        final WrapperNode wrapperNode = new WrapperNode(expr);
+        expr.setParentNode(wrapperNode);
+
+        Class<?> type = expr.accept(this, printer);
+
+        if (type == null) {
+            throw new IllegalStateException("Parser returned null type!");
+        }
+
+        if (type == NULL_CLASS) {
+            type = Object.class;
+        }
+
+        final String printedSource = printer.builder.toString();
+        // javac translates unicode escapes before lexing; the parser already has, so none may remain.
+        JavaLiterals.requireNoUnicodeEscape(printedSource);
+
+        if (VERIFY_AST_CHANGES) {
+            final Node parsedNode = wrapperNode.getChildNodes().get(0);
+            parsedNode.setParentNode(null); // LexicalPreservingPrinter crashes on WrapperNode.
+            final String parserExpressionDumped = LexicalPreservingPrinter.print(parsedNode);
+
+            // Compare the output from the LexicalPreservingPrinter (after modifying the AST) with the
+            // output from the printer to ensure behavior is the same:
+            if (!parserExpressionDumped.equals(printedSource)) {
+                throw new ParserVerificationFailure("Expression changed!\n" +
+                        "    Original printer result : " + printedSource + ".\n" +
+                        "    Printed AST expression  : " + parserExpressionDumped);
+            }
+        }
+        return type;
     }
 
     public static final class QueryLanguageParseException extends Exception {
