@@ -9,17 +9,17 @@ A formula column is [not stored in memory](../../../how-to-guides/use-select-vie
 > [!NOTE]
 > `view` accepts only [formula strings](../../../how-to-guides/formulas.md). [`select`](./select.md) accepts [formula strings](../../../how-to-guides/formulas.md) and [`Selectable`](../../query-language/types/Selectable.md) objects. Both methods return a table with one column for each argument. `view` stores formulas and recalculates cells on access, while [`select`](./select.md) stores those columns [in memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand).
 >
-> `view` fits best when:
+> `view` fits best when any of these conditions apply:
 >
-> 1. the formula is fast to compute,
-> 2. only a small portion of the data is being accessed,
-> 3. cells are accessed very few times, or
-> 4. memory usage must be minimized.
+> 1. The formula is fast to compute.
+> 2. Only a small portion of the data is being accessed.
+> 3. Cells are accessed very few times.
+> 4. Memory usage must be minimized.
 >
 > [`select`](./select.md), [`update_view`](./update-view.md), [`update`](./update.md), and [`lazy_update`](./lazy-update.md) differ from `view` in memory and computation costs.
 
 > [!CAUTION]
-> When using `view` or [`update_view`](./update-view.md), non-deterministic methods (e.g., random numbers, current time, or mutable structures) produce _unstable_ results. Downstream operations on these results produce _undefined_ behavior. Non-deterministic methods belong in [`select`](./select.md) or [`update`](./update.md) instead.
+> When using `view` or [`update_view`](./update-view.md), a formula that uses non-deterministic methods (e.g., random numbers, current time, or mutable structures) can return a different value each time a cell is accessed. Downstream operations on these results produce _undefined_ behavior. Non-deterministic methods belong in [`select`](./select.md) or [`update`](./update.md) instead.
 
 > [!CAUTION]
 > `view` and [`update_view`](./update-view.md) do not support [serial execution](../../../conceptual/query-engine/parallelization.md#serial-execution) or respecting [Barriers](../../../conceptual/query-engine/parallelization.md#barriers). These operations compute results lazily, when cells are accessed, so rows can be evaluated in any order, at any time, and by any thread. This makes ordering guarantees meaningless. A formula that requires serial evaluation or must wait for another operation belongs in [`select`](./select.md) or [`update`](./update.md) instead.
@@ -37,8 +37,8 @@ view(formulas: str | Sequence[str]) -> Table
 
 Formulas to compute columns in the new table:
 
-- Column from `table`: `"A"` (equivalent to `"A = A"`)
-- Renamed column from `table`: `"X = A"`
+- Column from the source table: `"A"` (equivalent to `"A = A"`)
+- Renamed column from the source table: `"X = A"`
 - Calculated column: `"X = A * sqrt(B)"`
 
 </Param>
@@ -106,7 +106,7 @@ result = source.view(formulas=["A", "X = B", "Y = sqrt(C)"])
 - [Choose the right selection method for your query](../../../how-to-guides/use-select-view-update.md#choose-the-right-column-selection-method)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
 - [Formulas](../../../how-to-guides/formulas.md)
-- [How to select, view, and update data](../../../how-to-guides/use-select-view-update.md)
+- [Select and create columns](../../../how-to-guides/use-select-view-update.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Selectable](../../query-language/types/Selectable.md)
 - [ConcurrencyControl](../../query-language/types/ConcurrencyControl.md)

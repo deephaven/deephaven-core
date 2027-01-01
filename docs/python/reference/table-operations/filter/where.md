@@ -18,7 +18,7 @@ table.where(filters: str | Filter | Sequence[str] | Sequence[Filter] | None = No
 <ParamTable>
 <Param name="filters" type="str | Filter | Sequence[str] | Sequence[Filter] | None" optional>
 
-Formulas for filtering as a list of [Strings](../../query-language/types/strings.md), or [`Filter`](../../query-language/types/Filter.md) objects, such as a serial filter or one that declares or respects [Barriers](../../query-language/types/Barrier.md).
+One or more filter conditions, each given as a [string](../../query-language/types/strings.md) or a [`Filter`](../../query-language/types/Filter.md) object, such as a serial filter or one that declares or respects [Barriers](../../query-language/types/Barrier.md). The result keeps only the rows that pass every filter. The default, `None`, returns all rows.
 
 </Param>
 </ParamTable>
@@ -92,12 +92,13 @@ source = new_table(
 result = source.where(filters=["Color = `blue`", "Number > 2"])
 ```
 
-The following returns rows where `Color` is `blue` or `Number` is greater than 3.
+The following returns rows where `Color` is `blue` or `Number` is greater than 3. [`or_`](/core/pydoc/code/deephaven.filters.html#deephaven.filters.or_) combines the two conditions into one filter. [`where_one_of`](./where-one-of.md) is a shorthand for the same operation.
 
 ```python order=source,result
 from deephaven import new_table
 from deephaven.column import string_col, int_col
 from deephaven.constants import NULL_INT
+from deephaven.filters import or_
 
 source = new_table(
     [
@@ -111,10 +112,10 @@ source = new_table(
 )
 
 
-result = source.where_one_of(filters=["Color = `blue`", "Number > 3"])
+result = source.where(filters=or_(["Color = `blue`", "Number > 3"]))
 ```
 
-The following shows how to apply a custom function as a filter. The function call must be explicitly cast to a `(boolean)`. The cast is required whenever the engine cannot statically determine the function's return type, as with `my_filter`, which has no return type hint. A function annotated `-> bool` does not need the cast.
+The following example applies a custom function as a filter. The function call must be explicitly cast to a `(boolean)`. The cast is required whenever the engine cannot statically determine the function's return type, as with `my_filter`, which has no return type hint. A function annotated `-> bool` does not need the cast.
 
 ```python order=source,result_filtered,result_not_filtered
 from deephaven import new_table
@@ -137,7 +138,7 @@ When [`where`](#syntax) receives several filters, Deephaven evaluates them one a
 
 The order of the filters depends on whether each one is stateless or stateful:
 
-- A **stateless** filter is one that Deephaven assumes is safe to evaluate in parallel. By default, a conditional formula filter is stateless, except as the last item below describes for Python. [Stateless by default](../../../conceptual/query-table-configuration.md#stateless-by-default) describes the setting.
+- A **stateless** filter is one that Deephaven assumes is safe to evaluate in parallel. By default, a conditional formula filter, which tests rows with a boolean expression such as `Number % 2 == 0`, is stateless, except as the last item below describes for Python. [Stateless by default](../../../conceptual/query-table-configuration.md#stateless-by-default) describes the setting.
 - A **stateful** filter is one that Deephaven does not assume is safe to evaluate in parallel. These filters are stateful:
   - A filter marked serial with [`with_serial`](../../query-language/types/Filter.md#with_serial).
   - A conditional formula filter, when [stateless by default](../../../conceptual/query-table-configuration.md#stateless-by-default) is turned off.
@@ -155,7 +156,7 @@ Deephaven applies these rules:
 
 To guarantee a specific order, use [`with_serial`](../../query-language/types/Filter.md#with_serial) or [Barriers](../../query-language/types/Barrier.md).
 
-When `where` runs on a partitioned source, Deephaven runs filters on partitioning columns first where it can, so their position in the argument list rarely matters. [Filter on partitioning columns](../../../how-to-guides/predicate-pushdown.md#filter-on-partitioning-columns) describes when it cannot, and how Deephaven skips whole partitions. Listing [match filters](../../../how-to-guides/use-filters.md#match-filters) before conditional filters is worthwhile: a match filter that Deephaven evaluates directly does not compile or call a formula, and each later filter evaluates only the rows that earlier filters keep.
+When `where` runs on a partitioned source, Deephaven runs filters on partitioning columns first where it can, so their position in the argument list rarely matters. [Filter on partitioning columns](../../../how-to-guides/predicate-pushdown.md#filter-on-partitioning-columns) describes when it cannot, and how Deephaven skips whole partitions. Listing [match filters](../../../how-to-guides/use-filters.md#match-filters) before conditional formula filters is worthwhile: match filters are usually cheaper, and they leave fewer rows for the formulas to test.
 
 ## Run a filter serially
 
@@ -179,3 +180,4 @@ Mark a filter serial with [`with_serial`](../../query-language/types/Filter.md#w
 - [`not in`](../../query-language/match-filters/not-in.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#where(java.lang.String...))
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.where)
+- [`or_` Pydoc](/core/pydoc/code/deephaven.filters.html#deephaven.filters.or_)

@@ -10,11 +10,11 @@ The `select` method creates a new [in-memory](../../../how-to-guides/use-select-
 > [!NOTE]
 > `select` and [`view`](./view.md) take the same arguments: [formula strings](../../../how-to-guides/formulas.md) or a collection of [`Selectable`](../../query-language/types/Selectable.md) objects. Both methods return a table with one column for each argument. `select` stores those columns [in memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand), while [`view`](./view.md) stores formulas and recalculates cells on access.
 >
-> `select` fits best when:
+> `select` fits best when some or all of these conditions apply:
 >
-> 1. the formula is expensive to evaluate,
-> 2. cells are accessed many times, and/or
-> 3. a large amount of memory is available.
+> 1. The formula is expensive to evaluate.
+> 2. Cells are accessed many times.
+> 3. A large amount of memory is available.
 >
 > [`view`](./view.md), [`updateView`](./update-view.md), [`update`](./update.md), and [`lazyUpdate`](./lazy-update.md) differ from `select` in memory and computation costs.
 
@@ -117,7 +117,7 @@ result = source.select([Selectable.parse("X = B * 2").withSerial()])
 - [Choose the right selection method for your query](../../../how-to-guides/use-select-view-update.md#choose-the-right-column-selection-method)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
 - [Formulas](../../../how-to-guides/formulas.md)
-- [How to select, view, and update data](../../../how-to-guides/use-select-view-update.md)
+- [Select and create columns](../../../how-to-guides/use-select-view-update.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Selectable](../../query-language/types/Selectable.md)
 - [`withSerial`](../../query-language/types/Selectable.md#withserial)

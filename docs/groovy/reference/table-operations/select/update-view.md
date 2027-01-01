@@ -2,22 +2,22 @@
 title: updateView
 ---
 
-The `updateView` method creates a new table containing a new formula column for each argument.
+The `updateView` method creates a new table that contains the source table's columns and one formula column for each formula.
 
 A formula column is [not stored in memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand). Instead, the table stores the column's formula and recalculates each cell every time the cell is accessed.
 
 > [!NOTE]
-> `updateView` fits best when:
+> `updateView` fits best when any of these conditions apply:
 >
-> 1. the formula is fast to compute,
-> 2. only a small portion of the data is being accessed,
-> 3. cells are accessed very few times, or
-> 4. memory usage must be minimized.
+> 1. The formula is fast to compute.
+> 2. Only a small portion of the data is being accessed.
+> 3. Cells are accessed very few times.
+> 4. Memory usage must be minimized.
 >
 > [`select`](./select.md), [`view`](./view.md), [`update`](./update.md), and [`lazyUpdate`](./lazy-update.md) differ from `updateView` in memory and computation costs.
 
 > [!CAUTION]
-> When using [`view`](./view.md) or `updateView`, non-deterministic methods (e.g., random numbers, current time, or mutable structures) produce _unstable_ results. Downstream operations on these results produce _undefined_ behavior. Non-deterministic methods belong in [`select`](./select.md) or [`update`](./update.md) instead.
+> When using [`view`](./view.md) or `updateView`, a formula that uses non-deterministic methods (e.g., random numbers, current time, or mutable structures) can return a different value each time a cell is accessed. Downstream operations on these results produce _undefined_ behavior. Non-deterministic methods belong in [`select`](./select.md) or [`update`](./update.md) instead.
 
 > [!CAUTION]
 > [`view`](./view.md) and `updateView` compute cells when a reader accesses them, on any thread and in any order, so they cannot guarantee [evaluation order](../../../conceptual/query-engine/parallelization.md#serial-execution). They throw an exception for a [`Selectable`](../../query-language/types/Selectable.md) that respects [Barriers](../../../conceptual/query-engine/parallelization.md#barriers), as the [Parameters](#parameters) section describes. A formula that must run in order belongs in [`select`](./select.md) or [`update`](./update.md) instead.
@@ -62,7 +62,7 @@ source = newTable(
 result = source.updateView("X = B", "Y = sqrt(C)")
 ```
 
-The following example shows how to create a new boolean column via regex filtering.
+The following example passes collections of [`Selectable`](../../query-language/types/Selectable.md) objects to `updateView`. Each [`Selectable`](../../query-language/types/Selectable.md) pairs a new column name with a [`FilterPattern`](/core/javadoc/io/deephaven/api/filter/FilterPattern.html), which is a [filter](../../query-language/types/Filter.md) that uses a regular expression. `updateView` adds a boolean column that shows whether each row matches, and it keeps every row.
 
 ```groovy order=iris,irisElevenChars,irisVirginica
 import static io.deephaven.csv.CsvTools.readCsv
@@ -87,12 +87,14 @@ In the result, `IsElevenChars` is `true` for rows whose `Class` is exactly 11 ch
 - [Choose the right selection method for your query](../../../how-to-guides/use-select-view-update.md#choose-the-right-column-selection-method)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
 - [Formulas](../../../how-to-guides/formulas.md)
-- [How to select, view, and update data](../../../how-to-guides/use-select-view-update.md)
+- [Select and create columns](../../../how-to-guides/use-select-view-update.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Selectable](../../query-language/types/Selectable.md)
 - [Filter table data](../../../how-to-guides/use-filters.md)
+- [Filter](../../query-language/types/Filter.md)
 - [select](./select.md)
 - [view](./view.md)
 - [update](./update.md)
 - [lazyUpdate](./lazy-update.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#updateView(java.lang.String...))
+- [`FilterPattern` Javadoc](/core/javadoc/io/deephaven/api/filter/FilterPattern.html)

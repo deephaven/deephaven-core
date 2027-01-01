@@ -62,7 +62,7 @@ For complete examples, see [Barrier](./Barrier.md).
 
 ## `withSerial` versus Barriers
 
-The two controls order different things:
+[`withSerial`](#withserial) and [Barriers](./Barrier.md) order different things:
 
 - [`withSerial`](#withserial) orders the rows inside one expression.
 - A [Barrier](./Barrier.md) makes one expression finish before another starts. The rows inside each can still be split across cores.
