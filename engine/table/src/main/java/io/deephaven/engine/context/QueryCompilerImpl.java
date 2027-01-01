@@ -46,7 +46,6 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -385,7 +384,8 @@ public class QueryCompilerImpl implements QueryCompiler, LogOutputAppendable {
         for (int ii = 0; ii < requests.length; ++ii) {
             // Compute content hash for deduplication
             QueryCompilerRequest req = requests[ii];
-            String hash = Hashing.sha256().hashString(req.classBody(), StandardCharsets.UTF_8).toString();
+            // Hash the chars themselves: encoding to UTF-8 would map every lone surrogate to '?'.
+            String hash = Hashing.sha256().hashUnencodedChars(req.classBody()).toString();
 
             final CompletionStageFuture.Resolver<Class<?>> resolver = resolvers[ii];
 
