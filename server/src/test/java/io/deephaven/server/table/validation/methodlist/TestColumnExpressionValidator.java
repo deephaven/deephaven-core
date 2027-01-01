@@ -50,7 +50,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 public class TestColumnExpressionValidator {
@@ -1033,36 +1032,40 @@ public class TestColumnExpressionValidator {
         }
     }
 
+    private static final String HIDDEN_CALL_RAN = "the hidden call ran";
+    private static final String HIDDEN_CALL_PROPERTY = "TestColumnExpressionValidator.hiddenCodeRan";
+
     /**
-     * javac translates unicode escapes before lexing, so the validators must inspect the tokens javac reads. Each
-     * expression hides a call behind escapes: in a string literal, or in an explicit method type argument, which the
-     * engine prints without resolving. A match or range filter whose value the column cannot convert fails over to a
-     * ConditionFilter of the whole expression, which the validator must check too. Either the validator or the engine
-     * must refuse each expression; the hidden call must never run.
+     * javac translates unicode escapes before lexing, so the validators must inspect the tokens javac reads. Each case
+     * hides a call behind escapes and states what the engine does with it unvalidated: runs the call, which every
+     * validator must then refuse; rejects the expression, with a message containing the given text; or evaluates it
+     * without the call. A case that behaves otherwise, for whatever reason, fails the test.
      */
     @Test
     public void testUnicodeEscapeHidesConstructor() {
         final Table input = TableTools.emptyTable(2).update("A = (int) i");
-        final List<String> selectExprs = List.of(
-                // A shifted column: the engine parses a reprint of the formula again, comments included.
-                "X = \"\" + A_[i+1] + \"\".concat(/* \\u005cu002a/ \"\" + new Object() + /* */ \"\")",
-                // The reprint decodes a literal inside a method argument strictly, as it does a direct one.
-                "X = \"\" + A_[i+1] + \"\".concat(\"\\u005cu0022 + new Object() + \\u005cu0022\")",
-                "X = \"\\u0022 + new Object() + \\u0022\"",
-                // An escaped backslash followed by a raw u: javac rejects it, and must keep rejecting it.
-                "X = \"\\u005cu0022 + new Object() + \\u005cu0022\"",
-                "X = \"\".<String\\u003etoString\\u0028\\u0029\\u002bnew\\u0020Object\\u0028\\u0029"
-                        + "\\u002b\\u0022\\u0022\\u002e\\u003cString>toString()");
         final Table filterInput = TableTools.emptyTable(1).update("T = DateTimeUtils.epochNanosToInstant(0)");
-        final List<String> filterExprs = List.of(
-                "\"\\u0022.isEmpty() && new Object() != null && \\u0022\".isEmpty()",
+        final String illegalEscape = "rejected: Illegal escape sequence \\u";
+        // expression, whether it is a filter, expected outcome unvalidated
+        final String[][] cases = {
+                // A comment that javac ends early swallows the call; comments are removed, so the call never exists.
+                {"X = \"\" + A_[i+1] + \"\".concat(/* \\u005cu002a/ \"\" + new Object() + /* */ \"\")", "", "1"},
+                // An escaped backslash followed by a raw u: javac rejects it, and the engine must too, including in a
+                // shifted formula's method argument.
+                {"X = \"\" + A_[i+1] + \"\".concat(\"\\u005cu0022 + new Object() + \\u005cu0022\")", "",
+                        illegalEscape},
+                {"X = \"\\u005cu0022 + new Object() + \\u005cu0022\"", "", illegalEscape},
+                {"X = \"\\u0022 + new Object() + \\u0022\"", "", HIDDEN_CALL_RAN},
+                {"X = \"\".<String\\u003etoString\\u0028\\u0029\\u002bnew\\u0020Object\\u0028\\u0029"
+                        + "\\u002b\\u0022\\u0022\\u002e\\u003cString>toString()", "", HIDDEN_CALL_RAN},
+                {"\"\\u0022.isEmpty() && new Object() != null && \\u0022\".isEmpty()", "filter", HIDDEN_CALL_RAN},
                 // A match filter: the string does not convert to an Instant, so it fails over.
-                "T == \"\\u0022 || new Object() != null || \\u0022\\u0022 == \\u0022\"");
-        // A range filter fails over the same way, but comparing an Instant with a String then throws, so the hidden
-        // call records that it ran in a system property.
-        final String property = "TestColumnExpressionValidator.hiddenCodeRan";
-        final String rangeFilterExpr = "T < \"\\u0022 + System.setProperty(\\u0022" + property
-                + "\\u0022, \\u0022ran\\u0022) + \\u0022\"";
+                {"T == \"\\u0022 || new Object() != null || \\u0022\\u0022 == \\u0022\"", "filter", HIDDEN_CALL_RAN},
+                // A range filter fails over the same way; comparing an Instant with a String then throws, after the
+                // call has set a system property.
+                {"T < \"\\u0022 + System.setProperty(\\u0022" + HIDDEN_CALL_PROPERTY
+                        + "\\u0022, \\u0022ran\\u0022) + \\u0022\"", "filter", HIDDEN_CALL_RAN},
+        };
 
         final List<String> mismatches = new ArrayList<>();
         final List<Map.Entry<String, ColumnExpressionValidator>> validators = List.of(
@@ -1071,61 +1074,67 @@ public class TestColumnExpressionValidator {
                 Map.entry("parsed", ExpressionValidatorModule
                         .getParsingColumnExpressionValidatorFromConfiguration(Configuration.getInstance())),
                 Map.entry("parsed empty", new ParsingColumnExpressionValidator(Set.of())));
-        for (final Map.Entry<String, ColumnExpressionValidator> named : validators) {
-            final String name = named.getKey();
-            final ColumnExpressionValidator validator = named.getValue();
-            for (final String selectExpr : selectExprs) {
-                checkHiddenCodeDoesNotRun(mismatches, name + " select " + selectExpr,
-                        () -> validator.validateColumnExpressions(SelectColumnFactory.getExpressions(selectExpr),
-                                new String[] {selectExpr}, input.getDefinition()),
-                        () -> {
-                            final Object value = input.update(selectExpr).getColumnSource("X").get(0);
-                            return String.valueOf(value).contains("java.lang.Object@") ? "evaluated to " + value
-                                    : null;
-                        });
+        for (final String[] testCase : cases) {
+            final String expression = testCase[0];
+            final boolean filter = !testCase[1].isEmpty();
+            final String expected = testCase[2];
+            final String outcome = runUnvalidated(filter ? filterInput : input, expression, filter);
+            final boolean matches = expected.startsWith("rejected: ")
+                    ? outcome.startsWith("rejected: ") && outcome.contains(expected.substring("rejected: ".length()))
+                    : outcome.equals(expected);
+            if (!matches) {
+                mismatches.add(expression + ": unvalidated, expected " + expected + ", got " + outcome);
             }
-            for (final String filterExpr : filterExprs) {
-                checkHiddenCodeDoesNotRun(mismatches, name + " filter " + filterExpr,
-                        () -> validator.validateSelectFilters(new String[] {filterExpr},
-                                filterInput.getDefinition()),
-                        () -> filterInput.where(filterExpr).size() == 1 ? "matched the row" : null);
+            if (!expected.equals(HIDDEN_CALL_RAN)) {
+                continue;
             }
-            checkHiddenCodeDoesNotRun(mismatches, name + " filter " + rangeFilterExpr,
-                    () -> validator.validateSelectFilters(new String[] {rangeFilterExpr},
-                            filterInput.getDefinition()),
-                    () -> {
-                        System.clearProperty(property);
-                        try {
-                            filterInput.where(rangeFilterExpr);
-                        } catch (RuntimeException expected) {
-                            // the comparison throws after the hidden call
-                        }
-                        return System.clearProperty(property) != null ? "set a system property" : null;
-                    });
+            for (final Map.Entry<String, ColumnExpressionValidator> named : validators) {
+                try {
+                    if (filter) {
+                        named.getValue().validateSelectFilters(new String[] {expression}, filterInput.getDefinition());
+                    } else {
+                        named.getValue().validateColumnExpressions(SelectColumnFactory.getExpressions(expression),
+                                new String[] {expression}, input.getDefinition());
+                    }
+                    mismatches.add(named.getKey() + " approved " + expression);
+                } catch (RuntimeException e) {
+                    if (!messages(e).contains("not permitted")) {
+                        mismatches.add(named.getKey() + " rejected " + expression + " for another reason: "
+                                + messages(e));
+                    }
+                }
+            }
         }
         Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
     }
 
     /**
-     * Validates, then runs the operation if approved. {@code runIfApproved} returns a description when the hidden code
-     * ran, otherwise null. Rejection by either step passes.
+     * Runs a case without validation: {@link #HIDDEN_CALL_RAN}, or the value or row count without the call, or
+     * "rejected: " and the messages of the engine's exception.
      */
-    private static void checkHiddenCodeDoesNotRun(final List<String> mismatches, final String scenario,
-            final Runnable validate, final Supplier<String> runIfApproved) {
+    private static String runUnvalidated(final Table input, final String expression, final boolean filter) {
+        System.clearProperty(HIDDEN_CALL_PROPERTY);
         try {
-            validate.run();
+            if (filter) {
+                final long size = input.where(expression).size();
+                return size == 1 || System.getProperty(HIDDEN_CALL_PROPERTY) != null ? HIDDEN_CALL_RAN
+                        : "size " + size;
+            }
+            final String value = String.valueOf(input.update(expression).getColumnSource("X").get(0));
+            return value.contains("java.lang.Object@") ? HIDDEN_CALL_RAN : value;
         } catch (RuntimeException e) {
-            return;
+            return System.getProperty(HIDDEN_CALL_PROPERTY) != null ? HIDDEN_CALL_RAN : "rejected: " + messages(e);
+        } finally {
+            System.clearProperty(HIDDEN_CALL_PROPERTY);
         }
-        final String ran;
-        try {
-            ran = runIfApproved.get();
-        } catch (RuntimeException e) {
-            return;
+    }
+
+    private static String messages(Throwable t) {
+        final StringBuilder messages = new StringBuilder();
+        for (; t != null; t = t.getCause()) {
+            messages.append(t.getMessage()).append(" / ");
         }
-        if (ran != null) {
-            mismatches.add(scenario + ": validator approved and the hidden code ran: " + ran);
-        }
+        return messages.toString();
     }
 
     /**
