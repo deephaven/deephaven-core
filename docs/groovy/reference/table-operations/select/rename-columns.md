@@ -55,7 +55,6 @@ result = source.renameColumns("Fruit = A", "Type = C")
 The following example makes the same renames with a collection of `Pair` objects:
 
 ```groovy order=source,result
-import io.deephaven.api.ColumnName
 import io.deephaven.api.Pair
 
 source = newTable(

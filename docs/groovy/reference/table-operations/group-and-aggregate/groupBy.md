@@ -94,8 +94,6 @@ result = source.groupBy("X", "Y")
 Key columns built as a list of [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) objects give the same result as passing the names as strings.
 
 ```groovy order=result
-import io.deephaven.api.ColumnName
-
 source = newTable(
     stringCol("X", "A", "B", "A", "C", "B", "A", "B", "B", "C"),
     stringCol("Y", "M", "N", "O", "N", "P", "M", "O", "P", "M"),
