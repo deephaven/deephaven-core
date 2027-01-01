@@ -1410,15 +1410,11 @@ public class QueryTable extends BaseTable<QueryTable> {
         private void errorRefilterUpdate(final WhereListener listener, final Exception e, final TableUpdate upstream) {
             // Notify listeners that we had an issue refreshing the table.
             if (getLastNotificationStep() == updateGraph.clock().currentStep()) {
-                if (listener != null) {
-                    listener.forceReferenceCountToZero();
-                }
-                delayedErrorReference = new DelayedErrorNotifier(e, listener == null ? null : listener.entry, this);
+                listener.forceReferenceCountToZero();
+                delayedErrorReference = new DelayedErrorNotifier(e, listener.entry, this);
             } else {
-                notifyListenersOnError(e, listener == null ? null : listener.entry);
-                if (listener != null) {
-                    listener.forceReferenceCountToZero();
-                }
+                notifyListenersOnError(e, listener.entry);
+                listener.forceReferenceCountToZero();
             }
             // Release the upstream update and set the final notification step.
             listener.finalizeUpdate(upstream);
