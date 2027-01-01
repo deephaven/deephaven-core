@@ -568,6 +568,10 @@ public class TestQueryLanguageParser {
                 {"\"\\0\"", "\"\\000\""},
                 {"'\\101'", "'A'"},
                 {"'\\u0009'", "'\\t'"},
+                // Any number of u's makes one escape.
+                {"\"\\uuuu0041\"", "\"A\""},
+                // A control character without a short escape is printed in octal.
+                {"\"a\\u001a\"", "\"a\\032\""},
                 // Comments are removed, so none reaches javac, where a translated escape could end it early.
                 {"(/* \\u005cu002a/ String) (\"\" + new Object()) + (/* */ String) myString", "(String) myString"},
                 // A translated backslash and a raw u: javac rejects the result as an illegal escape sequence.
