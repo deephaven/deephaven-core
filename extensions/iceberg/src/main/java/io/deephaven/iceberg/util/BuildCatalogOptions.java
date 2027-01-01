@@ -10,7 +10,8 @@ import org.immutables.value.Value;
 import java.util.Map;
 
 /**
- * The options to use with {@link IcebergTools#createAdapter(BuildCatalogOptions)}.
+ * The options to use with {@link IcebergTools#createAdapter(BuildCatalogOptions)} and
+ * {@code IcebergToolsS3.createAdapter(BuildCatalogOptions, S3Instructions)}.
  */
 @Value.Immutable
 public abstract class BuildCatalogOptions {
@@ -55,18 +56,45 @@ public abstract class BuildCatalogOptions {
 
     public interface Builder {
 
+        /**
+         * Sets the catalog name. {@link BuildCatalogOptions#name()} describes the default.
+         */
         Builder name(String name);
 
+        /**
+         * Adds a catalog property. The properties must include {@value CatalogUtil#ICEBERG_CATALOG_TYPE} or
+         * {@value CatalogProperties#CATALOG_IMPL}.
+         */
         Builder putProperties(String key, String value);
 
+        /**
+         * Adds all of the given catalog properties. The properties must include
+         * {@value CatalogUtil#ICEBERG_CATALOG_TYPE} or {@value CatalogProperties#CATALOG_IMPL}.
+         */
         Builder putAllProperties(Map<String, ? extends String> entries);
 
+        /**
+         * Adds a Hadoop configuration property.
+         */
         Builder putHadoopConfig(String key, String value);
 
+        /**
+         * Adds all of the given Hadoop configuration properties.
+         */
         Builder putAllHadoopConfig(Map<String, ? extends String> entries);
 
+        /**
+         * Sets whether Deephaven injects its default catalog properties. The default is {@code true}. See
+         * {@link BuildCatalogOptions#enablePropertyInjection()}.
+         */
         Builder enablePropertyInjection(boolean enable);
 
+        /**
+         * Builds the options.
+         *
+         * @throws IllegalArgumentException if the properties include neither {@value CatalogUtil#ICEBERG_CATALOG_TYPE}
+         *         nor {@value CatalogProperties#CATALOG_IMPL}
+         */
         BuildCatalogOptions build();
     }
 
