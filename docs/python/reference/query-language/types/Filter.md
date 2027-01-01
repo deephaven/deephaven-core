@@ -8,11 +8,7 @@ A [`Filter`](/core/pydoc/code/deephaven.filters.html) is an object that represen
 
 Most conditions are strings, such as `"Price > 100"` in `where("Price > 100")`, and need no `Filter` object. To filter by the values in another table, use [`where_in`](../../table-operations/filter/where-in.md) or [`where_not_in`](../../table-operations/filter/where-not-in.md). To keep rows that match any one of several strings, use [`where_one_of`](../../table-operations/filter/where-one-of.md).
 
-Create a `Filter` object when you need to do one of these:
-
-- [Combine conditions with OR or NOT in code](#combine-filters-with-boolean-logic).
-- [Evaluate rows one at a time](#with_serial), because the condition changes shared state or depends on row order. Deephaven can split a large filter across CPU cores, which can give such a condition wrong results. A filter that calls Python is split only on a [free-threaded Python build](../../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading).
-- [Guarantee that one filter runs before another](#with_declared_barriers-and-with_respected_barriers).
+Create a `Filter` object to [combine conditions with OR or NOT in code](#combine-filters-with-boolean-logic), or to control how a filter runs with [`with_serial`](#with_serial) or [Barriers](#with_declared_barriers-and-with_respected_barriers). [Run stateful formulas and filters safely](../../../how-to-guides/performance/run-stateful-queries-safely.md) shows when a filter needs these controls.
 
 ## Create a Filter
 
@@ -119,6 +115,7 @@ In the comparison filters, a bare string is a literal value. Use [`ColumnName`](
 
 ## Related documentation
 
+- [Run stateful formulas and filters safely](../../../how-to-guides/performance/run-stateful-queries-safely.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Filter table data](../../../how-to-guides/use-filters.md)
 - [Predicate pushdown](../../../how-to-guides/predicate-pushdown.md)

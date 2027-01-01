@@ -8,11 +8,7 @@ A [`Filter`](/core/javadoc/io/deephaven/api/filter/Filter.html) is an object tha
 
 Most conditions are strings, such as `"Price > 100"` in `where("Price > 100")`, and need no `Filter` object. To filter by the values in another table, use [`whereIn`](../../table-operations/filter/where-in.md) or [`whereNotIn`](../../table-operations/filter/where-not-in.md).
 
-Create a `Filter` object when you need to do one of these:
-
-- [Combine conditions with OR or NOT in code](#combine-filters-with-boolean-logic).
-- [Evaluate rows one at a time](#withserial), because the condition changes shared state or depends on row order. Deephaven can split a large filter across CPU cores, which can give such a condition wrong results.
-- [Guarantee that one filter runs before another](#withdeclaredbarriers-and-withrespectedbarriers).
+Create a `Filter` object to [combine conditions with OR or NOT in code](#combine-filters-with-boolean-logic), or to control how a filter runs with [`withSerial`](#withserial) or [Barriers](#withdeclaredbarriers-and-withrespectedbarriers). [Run stateful formulas and filters safely](../../../how-to-guides/performance/run-stateful-queries-safely.md) shows when a filter needs these controls.
 
 ## Create a Filter
 
@@ -114,6 +110,7 @@ Most of these methods take expressions, not strings. Use [`ColumnName.of("X")`](
 
 ## Related documentation
 
+- [Run stateful formulas and filters safely](../../../how-to-guides/performance/run-stateful-queries-safely.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Filter table data](../../../how-to-guides/use-filters.md)
 - [Predicate pushdown](../../../how-to-guides/predicate-pushdown.md)

@@ -138,7 +138,7 @@ Most queries work correctly with automatic parallelization. Some code does not, 
 
 The same methods apply to a [`Filter`](../../reference/query-language/types/Filter.md) as to a [`Selectable`](../../reference/query-language/types/Selectable.md).
 
-The two controls solve different problems:
+To choose between them for your query, see [Run stateful formulas and filters safely](../../how-to-guides/performance/run-stateful-queries-safely.md). The two controls solve different problems:
 
 - **[`withSerial`](../../reference/query-language/types/Selectable.md#withserial)** processes the rows _within one column_ one at a time, in order. Other columns can still run at the same time. A serial filter also keeps its place among the other filters in the same [`where`](../../reference/table-operations/filter/where.md).
 - **[Barriers](#barriers)** order columns _relative to each other_. One column finishes all its rows before another column starts. Rows within each column can still run in parallel.
@@ -366,6 +366,7 @@ By default, Deephaven runs independent tables and columns concurrently, and it s
 
 ## Related documentation
 
+- [Run stateful formulas and filters safely](../../how-to-guides/performance/run-stateful-queries-safely.md)
 - [Query Parallelization (Crash Course)](../../getting-started/crash-course/parallelization.md)
 - [Update graph (table dependencies)](../dag.md)
 - [Multithreading: Synchronization, locks, and snapshots](./engine-locking.md)
