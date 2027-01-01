@@ -807,6 +807,12 @@ public class TestFormulaArrayEvaluation {
                 {"Y_[i-1] + \"\\u0009\"", " + \"\\t\""},
                 {"Y_[i-1] + '\\u0009'", " + '\\t'"},
                 {"Y_[i-1] + \"\\u005cu0022 + new Object() + \\u005cu0022\"", null},
+                // The reprint is scanned for time literals as raw text, so an apostrophe in a string stays escaped.
+                {"Y_[i-1] + \"\\u0027ab\\u0027\"", " + \"\\047ab\\047\""},
+                // Literals inside method arguments and casts are reprinted the same way.
+                {"Y_[i-1] + \"\".concat(\"\\u0027ab\\u0027\")", ".concat(\"\\047ab\\047\")"},
+                {"Y_[i-1] + (String) \"\\u0027ab\\u0027\"", "(String) \"\\047ab\\047\""},
+                {"Y_[i-1] + \"\".concat(\"\\u005cu0022 + new Object() + \\u005cu0022\")", null},
         };
         final List<String> mismatches = new ArrayList<>();
         for (final String[] testCase : cases) {
@@ -814,7 +820,8 @@ public class TestFormulaArrayEvaluation {
             try {
                 reprint = ShiftedColumnsFactory
                         .getShiftedColumnDefinitions(JavaExpressionParser.parseExpression(testCase[0])).getFirst();
-            } catch (IllegalArgumentException e) {
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                // a strictly decoded literal, or the check of the reprint for escapes
                 reprint = null;
             }
             final boolean matches = testCase[1] == null ? reprint == null
@@ -826,16 +833,45 @@ public class TestFormulaArrayEvaluation {
         Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
     }
 
+    /**
+     * A shifted formula's reprint goes through the raw-text time-literal scan again, which must not find the
+     * apostrophes a string literal writes with escapes.
+     */
+    @Test
+    public void shiftedFormulaApostrophesTest() {
+        final Table input = TableTools.emptyTable(2).update("A = (int) i");
+        final String[][] cases = {
+                {"X = \"\" + A_[i-1] + \"\\u0027ab\\u0027\"", "0'ab'"},
+                {"X = \"\" + A_[i-1] + \"\\47PT1S\\47\"", "0'PT1S'"},
+                {"X = \"\" + A_[i-1] + \"\".concat(\"\\u0027ab\\u0027\")", "0'ab'"},
+                {"X = \"\" + A_[i-1] + (String) \"\\u0027ab\\u0027\"", "0'ab'"},
+                {"X = \"\" + A_[i-1] + \"\".concat(\"\\47PT1S\\47\")", "0'PT1S'"},
+        };
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] testCase : cases) {
+            String value;
+            try {
+                value = String.valueOf(input.update(testCase[0]).getColumnSource("X").get(1));
+            } catch (RuntimeException e) {
+                value = "threw " + e;
+            }
+            if (!value.equals(testCase[1])) {
+                mismatches.add(testCase[0] + ": expected " + testCase[1] + ", got " + value);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
     @Test
     public void shiftedReprintWithUnicodeEscapeIsRejectedTest() {
         // The engine parses the reprint again, translating escapes, and no validator sees it. Parsed here without
-        // translation, so a literal the reprint prints unchanged still holds an escape.
+        // translation or comment removal, so a comment the reprint prints still holds an escape.
         Assert.assertNotNull(ShiftedColumnsFactory
-                .getShiftedColumnDefinitions(StaticJavaParser.parseExpression("Y_[i-1] + \"\".<String>toString()")));
+                .getShiftedColumnDefinitions(StaticJavaParser.parseExpression("Y_[i-1] + (String) \"x\"")));
 
         final IllegalStateException e = Assert.assertThrows(IllegalStateException.class,
                 () -> ShiftedColumnsFactory.getShiftedColumnDefinitions(StaticJavaParser
-                        .parseExpression("Y_[i-1] + \"\".<@Foo(\"\\u0022\") String>toString()")));
+                        .parseExpression("Y_[i-1] + (/* \\u0041 */ String) \"x\"")));
         Assert.assertTrue(e.getMessage(), e.getMessage().startsWith("Generated source contains a unicode escape"));
     }
 

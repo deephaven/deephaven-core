@@ -112,8 +112,14 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
     }
 
     private static ShiftedColumnAttributes reprint(@NotNull final Expression expression) {
+        // Nodes printed with toString() print their literals as parsed, so make every literal canonical first.
+        final Expression canonical = expression.clone();
+        canonical.findAll(StringLiteralExpr.class)
+                .forEach(literal -> literal.setValue(JavaLiterals.canonicalStringBody(literal.getValue())));
+        canonical.findAll(CharLiteralExpr.class)
+                .forEach(literal -> literal.setValue(JavaLiterals.canonicalCharBody(literal.getValue())));
         final ShiftedColumnAttributes formulaAttributes = new ShiftedColumnAttributes();
-        expression.accept(new ShiftedColumnsFactory(), formulaAttributes);
+        canonical.accept(new ShiftedColumnsFactory(), formulaAttributes);
         // The engine parses the reprint again, translating unicode escapes, and no validator sees it.
         JavaLiterals.requireNoUnicodeEscape(formulaAttributes.formulaBuilder.toString());
         return formulaAttributes;

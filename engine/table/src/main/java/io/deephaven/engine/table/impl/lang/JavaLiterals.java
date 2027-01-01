@@ -124,6 +124,9 @@ public final class JavaLiterals {
             final char c = value.charAt(ii);
             if (c == quote || c == '\\') {
                 body.append('\\').append(c);
+            } else if (c == '\'') {
+                // In a string: the time-literal scan reads raw text and would take a raw apostrophe for a quote.
+                body.append("\\047");
             } else if (c == '\n') {
                 body.append("\\n");
             } else if (c == '\r') {

@@ -1046,7 +1046,7 @@ public class TestColumnExpressionValidator {
         final List<String> selectExprs = List.of(
                 // A shifted column: the engine parses a reprint of the formula again, comments included.
                 "X = \"\" + A_[i+1] + \"\".concat(/* \\u005cu002a/ \"\" + new Object() + /* */ \"\")",
-                // The reprint keeps a literal inside a method argument as written, for the reparse to translate.
+                // The reprint decodes a literal inside a method argument strictly, as it does a direct one.
                 "X = \"\" + A_[i+1] + \"\".concat(\"\\u005cu0022 + new Object() + \\u005cu0022\")",
                 "X = \"\\u0022 + new Object() + \\u0022\"",
                 // An escaped backslash followed by a raw u: javac rejects it, and must keep rejecting it.
