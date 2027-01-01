@@ -40,6 +40,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
@@ -792,6 +793,36 @@ public class TestFormulaArrayEvaluation {
         expressions = new String[] {"Y_[ii-1] + new Boolean(true)"};
         // ObjectCreationExpression toString has two spaces between new and expression
         singleResultColumnTest(expressions, -1L, "Y");
+    }
+
+    /**
+     * The shifted formula is parsed again, translating unicode escapes, so literals are reprinted with none left and
+     * are decoded strictly: a decoded backslash followed by a raw u is rejected. Each case is a formula and the end of
+     * its reprint, or null when it must be rejected.
+     */
+    @Test
+    public void shiftedFormulaLiteralsAreCanonicalTest() {
+        final String[][] cases = {
+                {"Y_[i-1] + \"\\u0009\"", " + \"\\t\""},
+                {"Y_[i-1] + '\\u0009'", " + '\\t'"},
+                {"Y_[i-1] + \"\\u005cu0022 + new Object() + \\u005cu0022\"", null},
+        };
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] testCase : cases) {
+            String reprint;
+            try {
+                reprint = ShiftedColumnsFactory
+                        .getShiftedColumnDefinitions(JavaExpressionParser.parseExpression(testCase[0])).getFirst();
+            } catch (IllegalArgumentException e) {
+                reprint = null;
+            }
+            final boolean matches = testCase[1] == null ? reprint == null
+                    : reprint != null && reprint.endsWith(testCase[1]);
+            if (!matches) {
+                mismatches.add(testCase[0] + ": expected a reprint ending " + testCase[1] + ", got " + reprint);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
     }
 
     @SuppressWarnings("SameParameterValue")
