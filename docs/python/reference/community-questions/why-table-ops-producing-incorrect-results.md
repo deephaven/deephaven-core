@@ -4,9 +4,9 @@ title: Why are my table operations producing incorrect results?
 
 _My query uses table operations that produce incorrect results. What's going on?_
 
-The most common reason is a non-deterministic formula, such as one that returns a random number or the current time, in a formula column.
+The most common reason is a non-deterministic formula, such as one that returns a random number or the current time, in a column created with [`view`](../table-operations/select/view.md) or [`update_view`](../table-operations/select/update-view.md).
 
-[`view`](../table-operations/select/view.md) and [`update_view`](../table-operations/select/update-view.md) create formula columns. A formula column stores its formula rather than its results, and Deephaven runs the formula each time something reads a value. If the formula is non-deterministic, two reads of the same cell can return different values.
+[`view`](../table-operations/select/view.md) and [`update_view`](../table-operations/select/update-view.md) create _formula columns_. A formula column stores its formula rather than its results, and Deephaven runs the formula each time something reads a value. If the formula is non-deterministic, two reads of the same cell can return different values.
 
 In the following example, `Difference` should always be `1`. It isn't, because each read of `X` generates a new random number:
 

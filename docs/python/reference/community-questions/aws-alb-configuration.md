@@ -6,7 +6,7 @@ _I'm running Deephaven behind an AWS Application Load Balancer (ALB) on Kubernet
 
 Put a proxy, such as [nginx](https://nginx.org/en/docs/), between the ALB and Deephaven, and have it tell Deephaven which host the client asked for. The server log shows an error like this one:
 
-```
+```text
 java.lang.NullPointerException: Cannot invoke "String.equalsIgnoreCase(String)" because "host" is null
     at org.eclipse.jetty.server.ForwardedRequestCustomizer.customize(ForwardedRequestCustomizer.java)
 ```
@@ -26,17 +26,17 @@ Jetty then has a forwarded port but no host to go with it. A `Host` header alone
 Deploy the proxy as a sidecar container in the Deephaven pod, and send the ALB's traffic to it. Configure the proxy to do two things:
 
 - **Set the host**: Send Deephaven an `X-Forwarded-Host` header or an `:authority` pseudo-header that contains the host name the client used.
-- **Use HTTP/2 to Deephaven**: Deephaven's clients communicate over gRPC, which requires HTTP/2. In nginx, use the [`grpc_pass`](https://nginx.org/en/docs/http/ngx_http_grpc_module.html) directive, or use `proxy_pass` with `proxy_http_version 2`, which requires nginx 1.29.4 or later.
+- **Use HTTP/2 to Deephaven**: Client libraries, such as the Python, Java, and C++ clients, communicate over gRPC, which requires HTTP/2. The IDE also works over HTTP/1.1. In nginx, use the [`grpc_pass`](https://nginx.org/en/docs/http/ngx_http_grpc_module.html) directive, or use `proxy_pass` with `proxy_http_version 2`, which requires nginx 1.29.4 or later.
 
 ## Set the ALB protocol version
 
-By default, an ALB [sends requests to its targets over HTTP/1.1](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html#target-group-protocol-version), and gRPC requests fail. Set the protocol version to `HTTP2`, whether the target is the proxy or Deephaven itself:
+By default, an ALB [sends requests to its targets over HTTP/1.1](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html#target-group-protocol-version), and gRPC requests from the client libraries fail. Set the protocol version to `HTTP2`:
 
 ```yaml
 alb.ingress.kubernetes.io/backend-protocol-version: "HTTP2"
 ```
 
-If the target is the proxy, configure the proxy to accept HTTP/2 connections.
+Configure the proxy to accept HTTP/2 connections.
 
 Don't use `GRPC` for a target that serves the IDE. With that setting, the ALB accepts only `POST` requests and answers others with an [HTTP 464 error](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html), so a browser can't load the IDE's pages.
 
@@ -55,6 +55,7 @@ If you set either of those properties yourself, your value takes precedence over
 
 - [Configuration properties](../../how-to-guides/configuration/configuration-properties.md)
 - [Configure Deephaven to use another port](./configure-dh-to-use-another-port.md)
+- [Why can't I read from S3?](./aws-timeout.md)
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help!

@@ -2,7 +2,7 @@
 title: How can I periodically write a ticking table to disk?
 ---
 
-Use a background thread or a [table listener](../../how-to-guides/table-listeners-python.md) to call [`write_csv`](../data-import-export/CSV/writeCsv.md) on a schedule. The examples on this page write a CSV file every 30 seconds. Each write replaces the previous file.
+Use a background thread or a [table listener](../../how-to-guides/table-listeners-python.md) to call [`write_csv`](../data-import-export/CSV/writeCsv.md) on a schedule and write a [ticking table](../../conceptual/table-types.md) to disk. The examples on this page write a CSV file every 30 seconds. Each write replaces the previous file.
 
 ## Use a background thread
 
@@ -34,7 +34,7 @@ writer = threading.Thread(target=write_periodically, args=(30,), daemon=True)
 writer.start()
 ```
 
-The example writes a [`snapshot`](../table-operations/snapshot/snapshot.md) of the table. A snapshot is a static copy, so the table can't change while the file is being written.
+The example writes a [`snapshot`](../table-operations/snapshot/snapshot.md) of the table. A snapshot is a static copy, so the table can't change while the file is being written. `my_data` keeps every row, so each file is larger than the last.
 
 To stop writing, run `stop_writing.set()`.
 

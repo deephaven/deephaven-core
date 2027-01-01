@@ -4,9 +4,10 @@ title: Why can't I read from an S3 bucket but I can connect to it?
 
 _I've got some trouble reading Parquet data from an S3 server. I can connect to the bucket, but all attempts to read data fail. Why is this happening?_
 
-The most common cause is a timeout. If the stack trace contains a message like the following, the read took longer than Deephaven allows:
+The most common cause is a timeout. If the stack trace contains a message like one of the following, the read took longer than Deephaven allows:
 
-`did not complete before the specified timeout`
+- `did not complete before the specified timeout`
+- `Operation timeout while ... after waiting for duration ...`
 
 Deephaven's [`S3Instructions`](/core/pydoc/code/deephaven.experimental.s3.html#deephaven.experimental.s3.S3Instructions) has separate timeouts for reading and writing. Each one limits how long a single request can take, including retries, and defaults to 2 seconds. To allow more time, set `read_timeout` or `write_timeout` to a higher value:
 
