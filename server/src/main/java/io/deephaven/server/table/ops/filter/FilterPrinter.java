@@ -3,6 +3,7 @@
 //
 package io.deephaven.server.table.ops.filter;
 
+import io.deephaven.api.util.NameValidator;
 import io.deephaven.proto.backplane.grpc.CaseSensitivity;
 import io.deephaven.proto.backplane.grpc.CompareCondition;
 import io.deephaven.proto.backplane.grpc.Condition;
@@ -14,6 +15,7 @@ import io.deephaven.proto.backplane.grpc.Value;
 import org.apache.commons.text.StringEscapeUtils;
 import org.jetbrains.annotations.Nullable;
 
+import javax.lang.model.SourceVersion;
 import java.util.List;
 
 public class FilterPrinter implements FilterVisitor<Void> {
@@ -175,6 +177,10 @@ public class FilterPrinter implements FilterVisitor<Void> {
             accept(target);
             sb.append(".");
         }
+        // Printed as formula text, so it must be a name, as a string literal must be escaped.
+        if (!SourceVersion.isName(method)) {
+            throw new IllegalArgumentException("Invalid method name: " + method);
+        }
         sb.append(method).append("(");
         for (int i = 0; i < argumentsList.size(); i++) {
             if (i != 0) {
@@ -248,7 +254,7 @@ public class FilterPrinter implements FilterVisitor<Void> {
     }
 
     private void onReference(Reference reference) {
-        sb.append(reference.getColumnName());
+        sb.append(NameValidator.validateColumnName(reference.getColumnName()));
     }
 
     private void onLiteral(Literal literal) {
