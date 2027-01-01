@@ -255,16 +255,19 @@ _J_ARRAY_NP_TYPE_MAP = {
 
 
 def null_remap(dtype: DType) -> Callable[[Any], Any]:
-    """Creates a null value remap function for the provided DType.
+    """Creates a function that replaces None with the Deephaven null value of the given DType.
+
+    Pass the result as the remap argument of array() so that None values in the sequence become Deephaven nulls.
+    To store a null in a bool_ array, include None in the sequence and call array() without a remap.
 
     Args:
-        dtype (DType): the DType instance
+        dtype (DType): a primitive DType. bool_ is not supported
 
     Returns:
         a Callable
 
     Raises:
-        TypeError
+        TypeError: if dtype is not a primitive DType
     """
     null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(dtype)
     if null_value is None:
@@ -332,10 +335,11 @@ def array(
         dtype (DType): the component type of the array
         seq (Sequence | None): a sequence of compatible data, e.g. list, tuple, numpy array, Pandas series, etc.
         remap (Callable[[Any], Any] | None): a callable that takes one value and maps it to another, for handling the translation of
-            special DH values such as NULL_INT, NAN_INT between Python and the DH engine
+            special DH values such as NULL_INT, NAN_INT between Python and the DH engine. If seq is a str and dtype is
+            char, each character is converted to its code point and remap is ignored.
 
     Returns:
-        a Java array
+        a Java array, or None if seq is None
 
     Raises:
         DHError

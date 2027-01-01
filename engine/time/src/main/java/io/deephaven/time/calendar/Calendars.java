@@ -161,7 +161,8 @@ public class Calendars {
     // region Methods
 
     /**
-     * Sets the default calendar by name. The calendar must already be present in the collection.
+     * Sets the default calendar by name. The name is not case-sensitive and is not checked when it is set; if no
+     * calendar has this name, methods that use the default calendar throw an exception.
      *
      * @see #calendar() to get the default calendar
      * @see #calendarName() to get the name of the default calendar

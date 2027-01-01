@@ -130,7 +130,8 @@ public interface TableData {
     @JsType(namespace = "dh")
     interface Row {
         /**
-         * Returns the row key for this row.
+         * Returns this row's index. For a full-table subscription, this is the row key. For a viewport, it is the row's
+         * position in the table. For a snapshot, it is the row's position in the snapshot result, counting from 0.
          */
         @JsProperty
         LongWrapper getIndex();

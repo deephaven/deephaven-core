@@ -33,7 +33,7 @@ The name of the named tuple. This parameter is keyword-only. The default is `"De
 </Param>
 <Param name="chunk_size" type="int" Optional>
 
-The number of rows the engine reads from the table in each internal batch. This parameter is keyword-only. The default is 2048. Use a positive value. A negative value raises a `ValueError` when iteration starts. A value of `0` makes the generator loop forever on a non-empty table without yielding a row. While that loop runs, no refreshing table on the same update graph can update if the generator or the calling code holds an update graph lock. See [Refreshing tables](#refreshing-tables).
+The number of rows the engine reads from the table in each internal batch. This parameter is keyword-only. The default is 2048. A value of `0` or less raises a `ValueError` when iteration starts.
 
 </Param>
 </ParamTable>

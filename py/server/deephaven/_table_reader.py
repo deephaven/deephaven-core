@@ -172,8 +172,8 @@ def _table_reader_chunk(
     Raises:
         ValueError
     """
-    if chunk_size < 0:
-        raise ValueError("chunk_size must not be negative.")
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be positive.")
 
     col_defs = _col_defs(table, cols)
 
