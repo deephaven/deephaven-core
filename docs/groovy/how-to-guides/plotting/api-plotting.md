@@ -457,7 +457,7 @@ plotOHLC = ohlcPlot("BTC", tOHLC, "TimestampBin", "Open", "High", "Low", "Close"
 
 ### Plot by a grouping column
 
-The [`ohlcPlotBy`](/core/javadoc/io/deephaven/plot/PlottingConvenience.html#ohlcPlotBy(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String...)) method plots a separate OHLC series for each value in a grouping column:
+The [`ohlcPlotBy`](../../reference/plot/ohlcPlotBy.md) method plots a separate OHLC series for each value in a grouping column:
 
 ```groovy syntax
 ohlcPlotBy(seriesName, source, timeCol, openCol, highCol, lowCol, closeCol, groupByCol).show()
@@ -797,6 +797,7 @@ You can also pair a dynamic plot with a [Dropdown Filter](../user-interface/filt
 - [`merge`](../../reference/table-operations/merge/merge.md)
 - [`newTable`](../../reference/table-operations/create/newTable.md)
 - [`ohlcPlot`](../../reference/plot/ohlcPlot.md)
+- [`ohlcPlotBy`](../../reference/plot/ohlcPlotBy.md)
 - [`oneClick`](../../reference/plot/oneClick.md)
 - [`piePlot`](../../reference/plot/piePlot.md)
 - [`plot`](../../reference/plot/plot.md)
@@ -821,7 +822,6 @@ You can also pair a dynamic plot with a [Dropdown Filter](../user-interface/filt
 - [`lineStyle` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#lineStyle(io.deephaven.plot.LineStyle))
 - [`LineStyle` Javadoc](/core/javadoc/io/deephaven/plot/LineStyle.html)
 - [`newChart` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#newChart(int,int))
-- [`ohlcPlotBy` Javadoc](/core/javadoc/io/deephaven/plot/PlottingConvenience.html#ohlcPlotBy(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String...))
 - [`PlottingConvenience` Javadoc](/core/javadoc/io/deephaven/plot/PlottingConvenience.html)
 - [`pointColor` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#pointColor(java.lang.String))
 - [`pointShape` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#pointShape(java.lang.String))

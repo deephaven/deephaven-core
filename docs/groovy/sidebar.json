@@ -2773,6 +2773,10 @@
                 "path": "reference/plot/ohlcPlot.md"
               },
               {
+                "label": "ohlcPlotBy",
+                "path": "reference/plot/ohlcPlotBy.md"
+              },
+              {
                 "label": "oneClick",
                 "path": "reference/plot/oneClick.md"
               },
