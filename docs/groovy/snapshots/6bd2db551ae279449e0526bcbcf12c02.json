@@ -1,0 +1,1 @@
+{"file":"reference/engine/getDataIndex.md","objects":{":log":{"type":"Log","data":"Index on Key1 (no create): null\nHas index on Key1 after attempt: false\nIndex on Key1 (exists): TableBackedDataIndex-284266663[2]\nIs indexKey1Exists the same as actualIndexKey1? true\n"}}}

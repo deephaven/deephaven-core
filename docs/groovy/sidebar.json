@@ -1167,6 +1167,10 @@
               {
                 "label": "getOrCreateDataIndex",
                 "path": "reference/engine/getOrCreateDataIndex.md"
+              },
+              {
+                "label": "removeDataIndex",
+                "path": "reference/engine/removeDataIndex.md"
               }
             ]
           },
