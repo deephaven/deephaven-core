@@ -105,11 +105,18 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
      */
     public static Pair<String, Set<ShiftedColumnDefinition>> getShiftedColumnDefinitions(
             @NotNull Expression expression) {
-        final ShiftedColumnAttributes formulaAttributes = new ShiftedColumnAttributes();
-        expression.accept(new ShiftedColumnsFactory(), formulaAttributes);
+        final ShiftedColumnAttributes formulaAttributes = reprint(expression);
         return formulaAttributes.shifted.isEmpty()
                 ? null
                 : new Pair(formulaAttributes.formulaBuilder.toString(), formulaAttributes.shifted);
+    }
+
+    private static ShiftedColumnAttributes reprint(@NotNull final Expression expression) {
+        final ShiftedColumnAttributes formulaAttributes = new ShiftedColumnAttributes();
+        expression.accept(new ShiftedColumnsFactory(), formulaAttributes);
+        // The engine parses the reprint again, translating unicode escapes, and no validator sees it.
+        JavaLiterals.requireNoUnicodeEscape(formulaAttributes.formulaBuilder.toString());
+        return formulaAttributes;
     }
 
     /**
@@ -125,11 +132,7 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
         formula = QueryLanguageParser.convertBackticks(formula);
         formula = QueryLanguageParser.convertSingleEquals(formula);
 
-        Expression expression = JavaExpressionParser.parseExpression(formula);
-        ShiftedColumnAttributes formulaAttributes = new ShiftedColumnAttributes();
-        final ShiftedColumnsFactory visitor = new ShiftedColumnsFactory();
-        expression.accept(visitor, formulaAttributes);
-        return formulaAttributes.formulaBuilder.toString();
+        return reprint(JavaExpressionParser.parseExpression(formula)).formulaBuilder.toString();
     }
 
     /**

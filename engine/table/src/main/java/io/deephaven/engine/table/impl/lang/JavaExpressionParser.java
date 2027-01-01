@@ -9,6 +9,7 @@ import com.github.javaparser.ParseStart;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.Providers;
 import com.github.javaparser.ast.comments.Comment;
+import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.AssignExpr;
 import com.github.javaparser.ast.expr.BinaryExpr;
 import com.github.javaparser.ast.expr.EnclosedExpr;
@@ -26,7 +27,8 @@ public class JavaExpressionParser {
 
     /**
      * Parses one expression, translating unicode escapes first (JLS 3.3) as javac does, so the AST holds the tokens
-     * javac would read. Literal bodies keep their other escapes; see {@link JavaLiterals}. Comments are removed.
+     * javac would read. Literal bodies keep their other escapes; see {@link JavaLiterals}. Comments are removed, and
+     * annotations are rejected.
      *
      * @param expression the expression
      * @return the parsed expression
@@ -59,6 +61,12 @@ public class JavaExpressionParser {
             // unicode escapes in comments too, and a reparse may end a comment elsewhere.
             expr.getAllContainedComments().forEach(Comment::remove);
             expr.removeComment();
+            // The engine prints some types without their annotations and reprints others with them, so an
+            // annotation's literal could carry text past the validators.
+            if (expr.findFirst(AnnotationExpr.class).isPresent()) {
+                throw new IllegalArgumentException(
+                        "Invalid expression " + expression + ": annotations are not supported");
+            }
         }
         return expr;
     }

@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.table.impl;
 
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.ArrayInitializerExpr;
 import com.github.javaparser.ast.expr.AssignExpr;
@@ -823,6 +824,19 @@ public class TestFormulaArrayEvaluation {
             }
         }
         Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    @Test
+    public void shiftedReprintWithUnicodeEscapeIsRejectedTest() {
+        // The engine parses the reprint again, translating escapes, and no validator sees it. Parsed here without
+        // translation, so a literal the reprint prints unchanged still holds an escape.
+        Assert.assertNotNull(ShiftedColumnsFactory
+                .getShiftedColumnDefinitions(StaticJavaParser.parseExpression("Y_[i-1] + \"\".<String>toString()")));
+
+        final IllegalStateException e = Assert.assertThrows(IllegalStateException.class,
+                () -> ShiftedColumnsFactory.getShiftedColumnDefinitions(StaticJavaParser
+                        .parseExpression("Y_[i-1] + \"\".<@Foo(\"\\u0022\") String>toString()")));
+        Assert.assertTrue(e.getMessage(), e.getMessage().startsWith("Generated source contains a unicode escape"));
     }
 
     @SuppressWarnings("SameParameterValue")
