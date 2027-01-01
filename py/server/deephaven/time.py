@@ -365,7 +365,8 @@ def to_j_local_date(dt: LocalDateLike | None) -> LocalDate | None:
         ):
             return _JLocalDate.of(dt.year, dt.month, dt.day)
         elif isinstance(dt, numpy.datetime64):
-            return to_j_local_date(dt.astype(datetime.date))
+            epoch_day = dt.astype("datetime64[D]").astype(numpy.int64)
+            return _JLocalDate.ofEpochDay(int(epoch_day))
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> LocalDate"
@@ -417,8 +418,9 @@ def to_j_local_time(dt: LocalTimeLike | None) -> LocalTime | None:
                 dt.hour, dt.minute, dt.second, dt.microsecond * _NANOS_PER_MICRO
             )
         elif isinstance(dt, numpy.datetime64):
-            # Conversion only supports micros resolution
-            return to_j_local_time(dt.astype(datetime.time))
+            time_of_day = dt - dt.astype("datetime64[D]")
+            nano_of_day = time_of_day.astype("timedelta64[ns]").astype(numpy.int64)
+            return _JLocalTime.ofNanoOfDay(int(nano_of_day))
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> LocalTime"
