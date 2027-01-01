@@ -8,6 +8,7 @@ from functools import wraps
 from typing import Any
 
 import jpy
+import numpy as np
 import pandas as pd
 
 from deephaven import DHError, execution_context
@@ -21,6 +22,7 @@ from deephaven.time import DurationLike, InstantLike, to_j_duration, to_j_instan
 from deephaven.update_graph import auto_locking_ctx
 
 _JTableFactory = jpy.get_type("io.deephaven.engine.table.TableFactory")
+_JNameValidator = jpy.get_type("io.deephaven.api.util.NameValidator")
 _JTableTools = jpy.get_type("io.deephaven.engine.util.TableTools")
 _JDynamicTableWriter = jpy.get_type(
     "io.deephaven.engine.table.impl.util.DynamicTableWriter"
@@ -130,9 +132,10 @@ def new_table(cols: Sequence[InputColumn] | Mapping[str, Sequence]) -> Table:
     """Creates an in-memory table from a list of input columns or a Dict (mapping) of column names and column data.
     Each column must have an equal number of elements.
 
-    When the input is a mapping, an intermediary Pandas DataFrame is created from the mapping, which then is converted
-    to an in-memory table. In this case, as opposed to when the input is a list of InputColumns, the column types are
-    determined by Pandas' type inference logic.
+    When the input is a mapping, pyarrow infers each column's type from its data. In a float column, a None becomes a
+    null and a NaN stays NaN. The whole mapping goes through a pandas DataFrame instead when pyarrow can't build a
+    column, a column is a pandas object, is empty or is all None, or a name has non-ASCII letters. Then pandas infers the
+    types, and a float column can't tell NaN from None.
 
     Args:
         cols (Sequence[InputColumn] | Mapping[str, Sequence]): a list of InputColumns or a mapping of columns
@@ -146,16 +149,50 @@ def new_table(cols: Sequence[InputColumn] | Mapping[str, Sequence]) -> Table:
     """
     try:
         if isinstance(cols, Mapping):
-            from deephaven.pandas import to_table
-
-            df = pd.DataFrame(cols).convert_dtypes()
-            return to_table(df)
+            return _new_table_from_mapping(cols)
         else:
             return Table(
                 j_table=_JTableFactory.newTable(*[col.j_column for col in cols])
             )
     except Exception as e:
         raise DHError(e, "failed to create a new table.") from e
+
+
+def _new_table_from_mapping(cols: Mapping[str, Sequence]) -> Table:
+    """Creates an in-memory table from a mapping of column names to column data."""
+    import pyarrow as pa
+
+    from deephaven import arrow
+    from deephaven.numpy import _to_column_name
+    from deephaven.pandas import to_table
+
+    # arrow.to_table and pandas.to_table rename columns in different ways. Renaming them here keeps a column's name the
+    # same whichever one its data goes through.
+    renamed = {_to_column_name(name): values for name, values in cols.items()}
+    if len(renamed) != len(cols):
+        raise ValueError(f"some of the keys {list(cols)} become the same column name")
+
+    # pyarrow keeps None apart from NaN and has more column types than pandas. The other values, such as a pandas
+    # Series or a str to repeat on every row, mean something else to pyarrow, so they need pandas. So do names that
+    # arrow.to_table would change.
+    if all(
+        isinstance(values, (list, tuple, np.ndarray, pa.Array, pa.ChunkedArray))
+        for values in renamed.values()
+    ) and all(
+        name.isascii() and _JNameValidator.isValidColumnName(name) for name in renamed
+    ):
+        try:
+            pa_table = pa.table(renamed)
+        except (pa.ArrowException, OverflowError, TypeError, ValueError):
+            pass  # such as a column of ints and strings
+        else:
+            # An empty or all-None column has the Arrow null type. pandas picks a type for it.
+            if all(
+                t != pa.null() and arrow.is_deephaven_compatible(t)
+                for t in pa_table.schema.types
+            ):
+                return arrow.to_table(pa_table)
+    return to_table(pd.DataFrame(renamed).convert_dtypes())
 
 
 def merge(tables: Sequence[Table]) -> Table:

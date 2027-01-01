@@ -2,13 +2,19 @@
 # Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
 
+import datetime
+import decimal
+import math
 import threading
 import unittest
 from dataclasses import dataclass
 from time import monotonic, sleep
+from types import MappingProxyType
+from zoneinfo import ZoneInfo
 
 import jpy
 import numpy as np
+import pandas as pd
 
 from deephaven import (
     DHError,
@@ -264,6 +270,115 @@ class TableFactoryTestCase(BaseTestCase):
         t = new_table(cols=d_cols)
         for tc, dtype in zip(t.columns, dtype_np_cols_map.keys()):
             self.assertEqual(tc.data_type, dtype)
+
+    def test_new_table_dict_arrow_types(self) -> None:
+        t = new_table(
+            {
+                "Whole": [1.0, 2.0, 3.0],
+                "NanNone": [1.5, math.nan, None],
+                "Date": [datetime.date(2024, 1, 1), None, None],
+                "Time": [datetime.time(1, 2), None, None],
+                "Delta": [datetime.timedelta(seconds=5), None, None],
+                "Decimal": [decimal.Decimal("1.5"), None, None],
+                "Bytes": [b"ab", None, None],
+                "List": [[1, 2], [3], None],
+            }
+        )
+        self.assertEqual(
+            [
+                dtypes.double,
+                dtypes.double,
+                dtypes.LocalDate,
+                dtypes.LocalTime,
+                dtypes.Duration,
+                dtypes.BigDecimal,
+                dtypes.byte_array,
+                dtypes.long_array,
+            ],
+            [c.data_type for c in t.columns],
+        )
+        nan_none = [row[0] for row in t.iter_tuple(cols="NanNone")]
+        self.assertEqual(1.5, nan_none[0])
+        self.assertTrue(math.isnan(nan_none[1]))
+        self.assertEqual(NULL_DOUBLE, nan_none[2])
+
+    def test_new_table_dict_mapping_not_dict(self) -> None:
+        t = new_table(MappingProxyType({"X": [1.5, None]}))
+        self.assertEqual(["X"], [c.name for c in t.columns])
+        self.assertEqual(NULL_DOUBLE, list(t.iter_tuple())[1][0])
+
+    def test_new_table_dict_column_names(self) -> None:
+        # The all-None and the mixed column go through pandas. The names must not depend on that.
+        for values in ([1.5], [None], [1, "x"]):
+            with self.subTest(str(values)):
+                t = new_table(
+                    {"Last Price": values, "A.B": values, "Price ($)": values}
+                )
+                self.assertEqual(
+                    ["Last_Price", "A_B", "Price"], [c.name for c in t.columns]
+                )
+                for name in ("123", "in", "$"):
+                    with self.assertRaises(DHError):
+                        new_table({name: values})
+                # Two keys that become the same column name raise instead of dropping a column.
+                with self.assertRaises(DHError) as cm:
+                    new_table({"A.B": values, "A_B": values})
+                self.assertIn("the same column name", str(cm.exception))
+
+        # The Arrow import would drop the non-ASCII letters.
+        t = new_table({"é": [1.5], "Preço": [2.5]})
+        self.assertEqual(["é", "Preço"], [c.name for c in t.columns])
+
+    def test_new_table_dict_values_not_split(self) -> None:
+        # A str or bytes value is repeated on every row, and a dict value gives its values, not its keys.
+        t = new_table({"A": [1, 2, 3], "Str": "abc", "Bytes": b"abc"})
+        self.assertEqual([(i, "abc", b"abc") for i in (1, 2, 3)], list(t.iter_tuple()))
+
+        t = new_table({"A": {"x": 1, "y": 2}})
+        self.assertEqual([1, 2], [r[0] for r in t.iter_tuple()])
+
+    def test_new_table_dict_datetimes(self) -> None:
+        ny = ZoneInfo("America/New_York")
+        moment = datetime.datetime(2024, 1, 1, 5)
+        for name, values, dtype, expected in [
+            ("no_zone", [moment, None], dtypes.Instant, "2024-01-01T05:00:00Z"),
+            (
+                "zone",
+                [moment.replace(tzinfo=ny), None],
+                dtypes.ZonedDateTime,
+                "2024-01-01T05:00-05:00[America/New_York]",
+            ),
+        ]:
+            with self.subTest(name):
+                t = new_table({"X": values})
+                self.assertEqual(dtype, t.columns[0].data_type)
+                actual = [r[0] for r in t.iter_tuple()]
+                self.assertEqual(expected, str(actual[0]))
+                self.assertIsNone(actual[1])
+
+    def test_new_table_dict_pandas_fallback(self) -> None:
+        t = new_table(
+            {
+                "Mixed": [1, "x"],
+                "AllNone": [None, None],
+            }
+        )
+        for c in t.columns:
+            self.assertEqual(dtypes.PyObject, c.data_type)
+
+        self.assertEqual(dtypes.int64, new_table({"Empty": []}).columns[0].data_type)
+
+        # arrow.to_table doesn't support a struct.
+        t = new_table({"Dict": [{"a": 1}]})
+        self.assertEqual(dtypes.PyObject, t.columns[0].data_type)
+
+        aligned = new_table(
+            {
+                "A": pd.Series([1, 2], index=[5, 6]),
+                "B": pd.Series([3, 4], index=[6, 5]),
+            }
+        )
+        self.assertEqual([(1, 4), (2, 3)], [tuple(r) for r in aligned.iter_tuple()])
 
     def test_new_table_nulls(self):
         null_cols = [
