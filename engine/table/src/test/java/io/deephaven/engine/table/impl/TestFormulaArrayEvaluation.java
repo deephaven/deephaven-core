@@ -11,6 +11,7 @@ import com.github.javaparser.ast.expr.ConditionalExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.google.common.collect.Sets;
 import io.deephaven.base.Pair;
+import io.deephaven.base.string.cache.CompressedString;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.rowset.RowSet;
@@ -881,6 +882,8 @@ public class TestFormulaArrayEvaluation {
         final Table doubles = TableTools.newTable(TableTools.doubleCol("D", -0.0, -0.0, 1.0));
         final Table letters = TableTools.newTable(TableTools.stringCol("S", "a", "a", "b"));
         final Table chars = TableTools.newTable(TableTools.charCol("C", 'a', 'a', '\t', '\t'));
+        final Table compressed = TableTools.newTable(TableTools.col("S", new CompressedString("it's"),
+                new CompressedString("it's"), new CompressedString("x"), new CompressedString("x")));
         // description, operation, expected result
         final List<Object[]> cases = List.of(
                 // A match or range filter, as the same filter unshifted makes
@@ -894,6 +897,10 @@ public class TestFormulaArrayEvaluation {
                         (Supplier<Object>) () -> letters.where("S_[i-1] == 'a'").size(), 2L},
                 new Object[] {"where int equals double literal, a match filter that fails over",
                         (Supplier<Object>) () -> ints.where("A_[i-1] == 0.0").size(), 1L},
+                new Object[] {"where compressed string equals apostrophe",
+                        (Supplier<Object>) () -> compressed.where("S_[i-1] == \"it's\"").size(), 2L},
+                new Object[] {"where compressed string not equal to apostrophe",
+                        (Supplier<Object>) () -> compressed.where("S_[i-1] != \"it's\"").size(), 2L},
                 new Object[] {"where apostrophe", (Supplier<Object>) () -> strings.where("S_[i-1] == \"it's\"").size(),
                         2L},
                 new Object[] {"where range apostrophe",
