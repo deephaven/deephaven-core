@@ -26,7 +26,9 @@ public class TestJavaLiterals {
                 "\"\\\\\\\\u0041\"", false,
                 "a\\uu0041", true,
                 "\"\\u\"", true,
-                "\"\\n\\\\\"", false);
+                "\"\\n\\\\\"", false,
+                // The count restarts after any other character.
+                "\"\\t\\u0041\"", true);
         final List<String> mismatches = new ArrayList<>();
         sources.forEach((source, hasEscape) -> {
             boolean threw;

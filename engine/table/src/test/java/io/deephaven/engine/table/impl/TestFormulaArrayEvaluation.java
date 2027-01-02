@@ -20,6 +20,8 @@ import io.deephaven.engine.table.ModifiedColumnSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.lang.JavaExpressionParser;
 import io.deephaven.engine.table.impl.select.ShiftedColumnDefinition;
+import io.deephaven.engine.table.impl.select.WhereFilterFactory;
+import io.deephaven.engine.table.impl.select.WhereFilterInvertedImpl;
 import io.deephaven.engine.table.impl.sources.ShiftedColumnSource;
 import io.deephaven.engine.table.impl.sources.SingleValueColumnSource;
 import io.deephaven.engine.table.impl.sources.ViewColumnSource;
@@ -878,6 +880,7 @@ public class TestFormulaArrayEvaluation {
         final Table floats = TableTools.newTable(TableTools.floatCol("F", 0.1f, 0.1f, 0.2f));
         final Table doubles = TableTools.newTable(TableTools.doubleCol("D", -0.0, -0.0, 1.0));
         final Table letters = TableTools.newTable(TableTools.stringCol("S", "a", "a", "b"));
+        final Table chars = TableTools.newTable(TableTools.charCol("C", 'a', 'a', '\t', '\t'));
         // description, operation, expected result
         final List<Object[]> cases = List.of(
                 // A match or range filter, as the same filter unshifted makes
@@ -914,6 +917,30 @@ public class TestFormulaArrayEvaluation {
                         (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u2028'").getColumnSource("X")
                                 .get(1),
                         "0\u2028"},
+                new Object[] {"update raw NUL in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u0000'").getColumnSource("X")
+                                .get(1),
+                        "0\u0000"},
+                new Object[] {"update raw DEL in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u007f'").getColumnSource("X")
+                                .get(1),
+                        "0\u007f"},
+                new Object[] {"update raw next line in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u0085'").getColumnSource("X")
+                                .get(1),
+                        "0\u0085"},
+                new Object[] {"where char literal",
+                        (Supplier<Object>) () -> chars.where("C_[i-1] == 'a'").size(), 2L},
+                new Object[] {"where raw tab char literal",
+                        (Supplier<Object>) () -> chars.where("C_[i-1] == '\t'").size(), 1L},
+                new Object[] {"where inverted apostrophe",
+                        (Supplier<Object>) () -> strings.where(WhereFilterInvertedImpl.of(
+                                WhereFilterFactory.getExpression("S_[i-1] == \"it's\""))).size(),
+                        1L},
+                new Object[] {"where serial apostrophe",
+                        (Supplier<Object>) () -> strings.where(
+                                WhereFilterFactory.getExpression("S_[i-1] == \"it's\"").withSerial()).size(),
+                        2L},
                 new Object[] {"update shifted column alone",
                         (Supplier<Object>) () -> ints.update("X = A_[i-1]").getColumnSource("X").get(1), 0});
         final List<String> mismatches = new ArrayList<>();

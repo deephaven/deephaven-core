@@ -564,7 +564,15 @@ public class TestQueryLanguageParser {
                 {"\"\\\\u0041\"", "\"\\\\u0041\""},
                 {"\"a\\u0009b\"", "\"a\\tb\""},
                 {"\"\\s\"", "\" \""},
+                {"\"a\\bb\\fc\\nd\\re\"", "\"a\\bb\\fc\\nd\\re\""},
+                // An apostrophe is printed in octal in a string, escaped in a char.
+                {"\"\\'\"", "\"\\047\""},
+                {"'\\''", "'\\''"},
                 {"\"\\101\"", "\"A\""},
+                // An octal escape starting with 4 to 7 takes at most two digits.
+                {"\"\\400\"", "\" 0\""},
+                {"\"\\777\"", "\"?7\""},
+                {"\"\\377\"", "\"\u00ff\""},
                 {"\"\\0\"", "\"\\000\""},
                 {"'\\101'", "'A'"},
                 {"'\\u0009'", "'\\t'"},
@@ -574,10 +582,13 @@ public class TestQueryLanguageParser {
                 {"\"a\\u001a\"", "\"a\\032\""},
                 // Comments are removed, so none reaches javac, where a translated escape could end it early.
                 {"(/* \\u005cu002a/ String) (\"\" + new Object()) + (/* */ String) myString", "(String) myString"},
+                // A comment after the last node in parentheses is attached to none.
+                {"myInt + (1 /* \\u0041 */)", "plus(myInt, (1))"},
                 // A translated backslash and a raw u: javac rejects the result as an illegal escape sequence.
-                {"\"\\u005cu0022\"", null},
-                {"\"a\\u000ab\"", null},
-                {"'\\u0027'", null},
+                {"\"\\u005cu0022\"", "rejected: Illegal escape sequence \\u in literal"},
+                // A translated line terminator or quote is a raw one, so the literal does not lex.
+                {"\"a\\u000ab\"", "rejected: Lexical error at line 1, column 3.  Encountered: \"\\n\""},
+                {"'\\u0027'", "rejected: Lexical error at line 1, column 2.  Encountered: \"\\'\""},
         };
         final List<String> mismatches = new ArrayList<>();
         for (final String[] testCase : cases) {
@@ -587,10 +598,14 @@ public class TestQueryLanguageParser {
                         variables, variableParameterizedTypes, null, null, true, true,
                         PyCallableWrapperDummyImpl.class.getName(), null).getResult().getConvertedExpression();
             } catch (QueryLanguageParseException e) {
-                converted = null;
+                converted = "rejected: " + e.getMessage();
             }
-            if (!Objects.equals(testCase[1], converted)) {
-                mismatches.add(testCase[0] + ": expected " + testCase[1] + ", got " + converted);
+            final boolean matches = testCase[1].startsWith("rejected: ")
+                    ? converted.startsWith("rejected: ") && converted.contains(testCase[1].substring(10))
+                    : testCase[1].equals(converted);
+            if (!matches) {
+                mismatches.add(testCase[0] + ": expected " + testCase[1] + ", got "
+                        + converted.substring(0, Math.min(converted.length(), 400)));
             }
         }
         assertTrue(String.join("\n", mismatches), mismatches.isEmpty());

@@ -1186,7 +1186,7 @@ public class TestColumnExpressionValidator {
             try {
                 outcome = "size " + filterTableGrpc.create(request, List.of(SessionState.wrapAsExport(input))).size();
             } catch (IllegalStateException e) {
-                outcome = "rejected";
+                outcome = e.getMessage().contains("not permitted") ? "rejected" : "threw " + e;
             }
             final String expected = named.getKey().equals("parsed empty") ? "rejected" : "size 0";
             if (!seen.equals(List.of("T == \"x\"")) || !outcome.equals(expected)) {
