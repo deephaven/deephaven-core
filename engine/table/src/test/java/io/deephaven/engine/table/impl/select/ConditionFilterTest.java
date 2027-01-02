@@ -13,7 +13,11 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import static io.deephaven.engine.util.TableTools.intCol;
 import static org.junit.Assert.assertEquals;
@@ -89,5 +93,36 @@ public class ConditionFilterTest {
         assertTrue(e.getMessage(),
                 e.getMessage().endsWith(
                         " set the system property AbstractFormulaColumn.allowUnsafeRefreshingFormulas=true."));
+    }
+
+    /**
+     * Filters whose generated classes differ only by a lone surrogate in a literal, which UTF-8 cannot encode, must
+     * still get classes of their own. The results stay referenced, so each compiled class stays cached for the next.
+     */
+    @Test
+    public void testLoneSurrogateLiteralsGetTheirOwnClasses() {
+        final Table strings = TableTools.newTable(TableTools.stringCol("S", "?", "\uD800", "\uDC00"));
+        final Map<String, String> expectedByFormula = new LinkedHashMap<>();
+        expectedByFormula.put("S.equals(\"?\")", "?");
+        expectedByFormula.put("S.equals(\"\\uD800\")", "\uD800");
+        expectedByFormula.put("S.equals(\"\\uDC00\")", "\uDC00");
+        final List<Table> results = new ArrayList<>();
+        final List<String> mismatches = new ArrayList<>();
+        expectedByFormula.forEach((formula, expected) -> {
+            final Table result = strings.where(formula);
+            results.add(result);
+            final List<String> matched = new ArrayList<>();
+            result.getRowSet().forAllRowKeys(k -> matched.add((String) result.getColumnSource("S").get(k)));
+            if (!matched.equals(List.of(expected))) {
+                mismatches.add(formula + " matched " + matched.stream().map(ConditionFilterTest::codePoints)
+                        .collect(Collectors.toList()) + ", expected " + codePoints(expected));
+            }
+        });
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+        assertEquals(3, results.size());
+    }
+
+    private static String codePoints(final String s) {
+        return s.chars().mapToObj(c -> String.format("U+%04X", c)).collect(Collectors.joining(" "));
     }
 }

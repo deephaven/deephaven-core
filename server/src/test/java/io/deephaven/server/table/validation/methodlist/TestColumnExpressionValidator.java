@@ -24,7 +24,11 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.validation.ColumnExpressionValidator;
 import io.deephaven.engine.validation.MethodInvocationValidator;
 import io.deephaven.plugin.type.ObjectTypeLookup;
+import io.deephaven.proto.backplane.grpc.CompareCondition;
+import io.deephaven.proto.backplane.grpc.Condition;
 import io.deephaven.proto.backplane.grpc.FilterTableRequest;
+import io.deephaven.proto.backplane.grpc.Reference;
+import io.deephaven.proto.backplane.grpc.Value;
 import io.deephaven.server.session.SessionState;
 import io.deephaven.server.table.ops.FilterTableGrpcImpl;
 import io.deephaven.server.table.validation.*;
@@ -42,7 +46,9 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -1024,6 +1030,227 @@ public class TestColumnExpressionValidator {
             final String expr = "X=function(A)";
             disallowedSelectMethod(expr, validator, input, "User expression may not use implicit method calls.");
         }
+    }
+
+    private static final String HIDDEN_CALL_RAN = "the hidden call ran";
+    private static final String HIDDEN_CALL_PROPERTY = "TestColumnExpressionValidator.hiddenCodeRan";
+
+    /**
+     * javac translates unicode escapes before lexing, so the validators must inspect the tokens javac reads. Each case
+     * hides a call behind escapes and states what the engine does with it unvalidated: runs the call, which every
+     * validator must then refuse; rejects the expression, with a message containing the given text; or evaluates it
+     * without the call. A case that behaves otherwise, for whatever reason, fails the test.
+     */
+    @Test
+    public void testUnicodeEscapeHidesConstructor() {
+        final Table input = TableTools.emptyTable(2).update("A = (int) i");
+        final Table filterInput = TableTools.emptyTable(1).update("T = DateTimeUtils.epochNanosToInstant(0)");
+        final String illegalEscape = "rejected: Illegal escape sequence \\u";
+        // expression, whether it is a filter, expected outcome unvalidated
+        final String[][] cases = {
+                // A comment that javac ends early swallows the call; comments are removed, so the call never exists.
+                {"X = \"\" + A_[i+1] + \"\".concat(/* \\u005cu002a/ \"\" + new Object() + /* */ \"\")", "", "1"},
+                // An escaped backslash followed by a raw u: javac rejects it, and the engine must too, including in a
+                // shifted formula's method argument.
+                {"X = \"\" + A_[i+1] + \"\".concat(\"\\u005cu0022 + new Object() + \\u005cu0022\")", "",
+                        illegalEscape},
+                {"X = \"\\u005cu0022 + new Object() + \\u005cu0022\"", "", illegalEscape},
+                {"X = \"\\u0022 + new Object() + \\u0022\"", "", HIDDEN_CALL_RAN},
+                {"X = \"\".<String\\u003etoString\\u0028\\u0029\\u002bnew\\u0020Object\\u0028\\u0029"
+                        + "\\u002b\\u0022\\u0022\\u002e\\u003cString>toString()", "", HIDDEN_CALL_RAN},
+                {"\"\\u0022.isEmpty() && new Object() != null && \\u0022\".isEmpty()", "filter", HIDDEN_CALL_RAN},
+                // A match filter: the string does not convert to an Instant, so it fails over.
+                {"T == \"\\u0022 || new Object() != null || \\u0022\\u0022 == \\u0022\"", "filter", HIDDEN_CALL_RAN},
+                // A range filter fails over the same way; comparing an Instant with a String then throws, after the
+                // call has set a system property.
+                {"T < \"\\u0022 + System.setProperty(\\u0022" + HIDDEN_CALL_PROPERTY
+                        + "\\u0022, \\u0022ran\\u0022) + \\u0022\"", "filter", HIDDEN_CALL_RAN},
+        };
+
+        final List<String> mismatches = new ArrayList<>();
+        final List<Map.Entry<String, ColumnExpressionValidator>> validators = List.of(
+                Map.entry("method_name", new MethodNameColumnExpressionValidator()),
+                Map.entry("method_name empty", new MethodNameColumnExpressionValidator(Set.of(), Set.of())),
+                Map.entry("parsed", ExpressionValidatorModule
+                        .getParsingColumnExpressionValidatorFromConfiguration(Configuration.getInstance())),
+                Map.entry("parsed empty", new ParsingColumnExpressionValidator(Set.of())));
+        for (final String[] testCase : cases) {
+            final String expression = testCase[0];
+            final boolean filter = !testCase[1].isEmpty();
+            final String expected = testCase[2];
+            final String outcome = runUnvalidated(filter ? filterInput : input, expression, filter);
+            final boolean matches = expected.startsWith("rejected: ")
+                    ? outcome.startsWith("rejected: ") && outcome.contains(expected.substring("rejected: ".length()))
+                    : outcome.equals(expected);
+            if (!matches) {
+                mismatches.add(expression + ": unvalidated, expected " + expected + ", got " + outcome);
+            }
+            if (!expected.equals(HIDDEN_CALL_RAN)) {
+                continue;
+            }
+            for (final Map.Entry<String, ColumnExpressionValidator> named : validators) {
+                try {
+                    if (filter) {
+                        named.getValue().validateSelectFilters(new String[] {expression}, filterInput.getDefinition());
+                    } else {
+                        named.getValue().validateColumnExpressions(SelectColumnFactory.getExpressions(expression),
+                                new String[] {expression}, input.getDefinition());
+                    }
+                    mismatches.add(named.getKey() + " approved " + expression);
+                } catch (RuntimeException e) {
+                    if (!messages(e).contains("not permitted")) {
+                        mismatches.add(named.getKey() + " rejected " + expression + " for another reason: "
+                                + messages(e));
+                    }
+                }
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * Runs a case without validation: {@link #HIDDEN_CALL_RAN}, or the value or row count without the call, or
+     * "rejected: " and the messages of the engine's exception.
+     */
+    private static String runUnvalidated(final Table input, final String expression, final boolean filter) {
+        System.clearProperty(HIDDEN_CALL_PROPERTY);
+        try {
+            if (filter) {
+                final long size = input.where(expression).size();
+                return size == 1 || System.getProperty(HIDDEN_CALL_PROPERTY) != null ? HIDDEN_CALL_RAN
+                        : "size " + size;
+            }
+            final String value = String.valueOf(input.update(expression).getColumnSource("X").get(0));
+            return value.contains("java.lang.Object@") ? HIDDEN_CALL_RAN : value;
+        } catch (RuntimeException e) {
+            return System.getProperty(HIDDEN_CALL_PROPERTY) != null ? HIDDEN_CALL_RAN : "rejected: " + messages(e);
+        } finally {
+            System.clearProperty(HIDDEN_CALL_PROPERTY);
+        }
+    }
+
+    private static String messages(Throwable t) {
+        final StringBuilder messages = new StringBuilder();
+        for (; t != null; t = t.getCause()) {
+            messages.append(t.getMessage()).append(" / ");
+        }
+        return messages.toString();
+    }
+
+    /**
+     * A structured comparison is printed and classified by WhereFilterFactory as a match filter. Its string does not
+     * convert to an Instant, so the filter fails over to compiling the expression, which the validator must see.
+     */
+    @Test
+    public void testStructuredMatchFailoverIsValidated() {
+        final Table input = TableTools.emptyTable(1).update("T = DateTimeUtils.epochNanosToInstant(0)");
+        final FilterTableRequest request = FilterTableRequest.newBuilder()
+                .addFilters(Condition.newBuilder().setCompare(CompareCondition.newBuilder()
+                        .setOperation(CompareCondition.CompareOperation.EQUALS)
+                        .setLhs(Value.newBuilder().setReference(Reference.newBuilder().setColumnName("T")))
+                        .setRhs(Value.newBuilder().setLiteral(
+                                io.deephaven.proto.backplane.grpc.Literal.newBuilder().setStringValue("x")))))
+                .build();
+
+        final List<String> mismatches = new ArrayList<>();
+        final List<Map.Entry<String, ColumnExpressionValidator>> validators = List.of(
+                Map.entry("method_name", new MethodNameColumnExpressionValidator()),
+                Map.entry("parsed", ExpressionValidatorModule
+                        .getParsingColumnExpressionValidatorFromConfiguration(Configuration.getInstance())),
+                Map.entry("parsed empty", new ParsingColumnExpressionValidator(Set.of())));
+        for (final Map.Entry<String, ColumnExpressionValidator> named : validators) {
+            final List<String> seen = new ArrayList<>();
+            final ColumnExpressionValidator recording = new ColumnExpressionValidator() {
+                @Override
+                public WhereFilter[] validateSelectFilters(final String[] conditionalExpressions,
+                        final TableDefinition definition) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void validateColumnExpressions(final SelectColumn[] selectColumns,
+                        final String[] originalExpressions, final TableDefinition definition) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void validateConditionFilters(final List<ConditionFilter> conditionFilters,
+                        final TableDefinition definition) {
+                    conditionFilters.forEach(filter -> seen.add(filter.toString()));
+                    named.getValue().validateConditionFilters(conditionFilters, definition);
+                }
+            };
+            final FilterTableGrpcImpl filterTableGrpc =
+                    new FilterTableGrpcImpl(new TableServiceContextualAuthWiring.AllowAll(), recording);
+            String outcome;
+            try {
+                outcome = "size " + filterTableGrpc.create(request, List.of(SessionState.wrapAsExport(input))).size();
+            } catch (IllegalStateException e) {
+                outcome = e.getMessage().contains("not permitted") ? "rejected" : "threw " + e;
+            }
+            final String expected = named.getKey().equals("parsed empty") ? "rejected" : "size 0";
+            if (!seen.equals(List.of("T == \"x\"")) || !outcome.equals(expected)) {
+                mismatches.add(named.getKey() + ": validator saw " + seen + ", " + outcome + "; expected [T == \"x\"], "
+                        + expected);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * A match or range filter whose value converts compiles nothing, so the validator must not compile its failover
+     * either: that formula may not compile at all, and the empty allowlists reject any formula that does.
+     */
+    @Test
+    public void testConvertingFilterFailoverIsNotValidated() {
+        final Table input = TableTools.emptyTable(1).update("Flag = true", "Sym = `AAPL`");
+        final Map<String, Long> filters = new LinkedHashMap<>();
+        filters.put("Flag == True", 1L);
+        filters.put("Sym == 'AAPL'", 1L);
+        filters.put("Sym == \"C:\\data\"", 0L);
+        filters.put("Sym == `AAPL`", 1L);
+        filters.put("Sym < `B`", 1L);
+
+        final List<String> mismatches = new ArrayList<>();
+        for (final Map.Entry<String, Long> filter : filters.entrySet()) {
+            final long size = input.where(filter.getKey()).size();
+            if (size != filter.getValue()) {
+                mismatches.add(filter.getKey() + ": where selected " + size + " rows, expected " + filter.getValue());
+            }
+        }
+        final List<Map.Entry<String, ColumnExpressionValidator>> validators = List.of(
+                Map.entry("method_name", new MethodNameColumnExpressionValidator()),
+                Map.entry("method_name empty", new MethodNameColumnExpressionValidator(Set.of(), Set.of())),
+                Map.entry("parsed", ExpressionValidatorModule
+                        .getParsingColumnExpressionValidatorFromConfiguration(Configuration.getInstance())),
+                Map.entry("parsed empty", new ParsingColumnExpressionValidator(Set.of())));
+        for (final Map.Entry<String, ColumnExpressionValidator> named : validators) {
+            for (final String filter : filters.keySet()) {
+                try {
+                    named.getValue().validateSelectFilters(new String[] {filter}, input.getDefinition());
+                } catch (RuntimeException e) {
+                    mismatches.add(named.getKey() + " rejected " + filter + ": " + e);
+                }
+            }
+            // A structured comparison reaches the validator as a filter, rather than as a string.
+            final FilterTableRequest request = FilterTableRequest.newBuilder()
+                    .addFilters(Condition.newBuilder().setCompare(CompareCondition.newBuilder()
+                            .setOperation(CompareCondition.CompareOperation.EQUALS)
+                            .setLhs(Value.newBuilder().setReference(Reference.newBuilder().setColumnName("Sym")))
+                            .setRhs(Value.newBuilder().setLiteral(
+                                    io.deephaven.proto.backplane.grpc.Literal.newBuilder().setStringValue("AAPL")))))
+                    .build();
+            try {
+                final long size = new FilterTableGrpcImpl(new TableServiceContextualAuthWiring.AllowAll(),
+                        named.getValue()).create(request, List.of(SessionState.wrapAsExport(input))).size();
+                if (size != 1) {
+                    mismatches.add(named.getKey() + " structured Sym == \"AAPL\": size " + size + ", expected 1");
+                }
+            } catch (RuntimeException e) {
+                mismatches.add(named.getKey() + " rejected structured Sym == \"AAPL\": " + e);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
     }
 
     @Test

@@ -326,34 +326,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions =
                     ShiftedColumnsFactory.getShiftedColumnDefinitions(expr);
 
-            WrapperNode wrapperNode = new WrapperNode(expr);
-            expr.setParentNode(wrapperNode);
-
-            Class<?> type = expr.accept(this, printer);
-
-            if (type == null) {
-                throw new IllegalStateException("Parser returned null type!");
-            }
-
-            if (type == NULL_CLASS) {
-                type = Object.class;
-            }
-
+            final Class<?> type = printExpression(expr, printer);
             final String printedSource = printer.builder.toString();
-
-            if (VERIFY_AST_CHANGES) {
-                final Node parsedNode = wrapperNode.getChildNodes().get(0);
-                parsedNode.setParentNode(null); // LexicalPreservingPrinter crashes on WrapperNode.
-                final String parserExpressionDumped = LexicalPreservingPrinter.print(parsedNode);
-
-                // Compare the output from the LexicalPreservingPrinter (after modifying the AST) with the
-                // output from the printer to ensure behavior is the same:
-                if (!parserExpressionDumped.equals(printedSource)) {
-                    throw new ParserVerificationFailure("Expression changed!\n" +
-                            "    Original printer result : " + printedSource + ".\n" +
-                            "    Printed AST expression  : " + parserExpressionDumped);
-                }
-            }
 
             if (verifyIdempotence) {
                 try {
@@ -417,6 +391,48 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
             throw newException;
         }
+    }
+
+    /**
+     * Converts {@code expr} and prints the result into {@code printer}.
+     *
+     * @param expr the parsed expression
+     * @param printer receives the converted source
+     * @return the expression's type
+     */
+    @VisibleForTesting
+    Class<?> printExpression(final Expression expr, final VisitArgs printer) {
+        final WrapperNode wrapperNode = new WrapperNode(expr);
+        expr.setParentNode(wrapperNode);
+
+        Class<?> type = expr.accept(this, printer);
+
+        if (type == null) {
+            throw new IllegalStateException("Parser returned null type!");
+        }
+
+        if (type == NULL_CLASS) {
+            type = Object.class;
+        }
+
+        final String printedSource = printer.builder.toString();
+        // javac translates unicode escapes before lexing; the parser already has, so none may remain.
+        JavaLiterals.requireNoUnicodeEscape(printedSource);
+
+        if (VERIFY_AST_CHANGES) {
+            final Node parsedNode = wrapperNode.getChildNodes().get(0);
+            parsedNode.setParentNode(null); // LexicalPreservingPrinter crashes on WrapperNode.
+            final String parserExpressionDumped = LexicalPreservingPrinter.print(parsedNode);
+
+            // Compare the output from the LexicalPreservingPrinter (after modifying the AST) with the
+            // output from the printer to ensure behavior is the same:
+            if (!parserExpressionDumped.equals(printedSource)) {
+                throw new ParserVerificationFailure("Expression changed!\n" +
+                        "    Original printer result : " + printedSource + ".\n" +
+                        "    Printed AST expression  : " + parserExpressionDumped);
+            }
+        }
+        return type;
     }
 
     public static final class QueryLanguageParseException extends Exception {
@@ -2246,8 +2262,12 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
     @Override
     public Class<?> visit(CharLiteralExpr n, VisitArgs printer) {
+        final String body = JavaLiterals.canonicalCharBody(n.getValue());
+        if (!body.equals(n.getValue())) {
+            n.setValue(body);
+        }
         printer.append('\'');
-        printer.append(n.getValue());
+        printer.append(body);
         printer.append('\'');
 
         return char.class;
@@ -2368,8 +2388,12 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
     @Override
     public Class<?> visit(StringLiteralExpr n, VisitArgs printer) {
+        final String body = JavaLiterals.canonicalStringBody(n.getValue());
+        if (!body.equals(n.getValue())) {
+            n.setValue(body);
+        }
         printer.append('"');
-        printer.append(n.getValue());
+        printer.append(body);
         printer.append('"');
 
         return String.class;
@@ -2868,8 +2892,9 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             pyCallableWrapper.addChunkArgument(
                     new ConstantChunkArgument(((BooleanLiteralExpr) expression).getValue(), boolean.class));
         } else if (argType == String.class) {
-            pyCallableWrapper.addChunkArgument(
-                    new ConstantChunkArgument(((StringLiteralExpr) expression).getValue(), String.class));
+            // getValue() is the literal's body as printed; Python gets the value.
+            pyCallableWrapper.addChunkArgument(new ConstantChunkArgument(
+                    JavaLiterals.decode(((StringLiteralExpr) expression).getValue()), String.class));
         } else if (argType == float.class) {
             pyCallableWrapper.addChunkArgument(
                     new ConstantChunkArgument(
@@ -2881,8 +2906,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         } else if (argType == NULL_CLASS) {
             pyCallableWrapper.addChunkArgument(new ConstantChunkArgument(null, NULL_CLASS));
         } else if (argType == char.class) {
-            pyCallableWrapper
-                    .addChunkArgument(new ConstantChunkArgument(((CharLiteralExpr) expression).getValue(), char.class));
+            pyCallableWrapper.addChunkArgument(new ConstantChunkArgument(
+                    JavaLiterals.decode(((CharLiteralExpr) expression).getValue()).charAt(0), char.class));
         } else {
             throw new IllegalStateException("Unrecognized literal expression type: " + argType);
         }

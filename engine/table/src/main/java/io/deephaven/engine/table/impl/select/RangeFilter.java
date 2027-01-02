@@ -14,10 +14,12 @@ import io.deephaven.time.DateTimeUtils;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.gui.table.filters.Condition;
+import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.util.type.TypeUtils;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -217,6 +219,31 @@ public class RangeFilter extends WhereFilterImpl implements ExposesChunkFilter {
     @VisibleForTesting
     public WhereFilter getRealFilter() {
         return filter;
+    }
+
+    /**
+     * The {@link ConditionFilter} that {@link #init} compiles and delegates to for a table with this definition,
+     * because it cannot use this filter's value, for a validator to inspect before init.
+     *
+     * @param tableDefinition the definition of the table to be filtered
+     * @return the failover filter, or null if init would use the value, or this filter has no failover, or init would
+     *         fail
+     */
+    @InternalUseOnly
+    @Nullable
+    public ConditionFilter getFailoverFilterFor(@NotNull final TableDefinition tableDefinition) {
+        if (expression == null) {
+            return null;
+        }
+        // init on a copy, with a processor that is never told to compile, shows whether init fails over for this table
+        final RangeFilter copy = (RangeFilter) copy();
+        try {
+            copy.init(tableDefinition, QueryCompilerRequestProcessor.batch());
+        } catch (final RuntimeException e) {
+            // init cannot fail over either, so it compiles nothing
+            return null;
+        }
+        return copy.filter instanceof ConditionFilter ? (ConditionFilter) copy.filter : null;
     }
 
     @Override

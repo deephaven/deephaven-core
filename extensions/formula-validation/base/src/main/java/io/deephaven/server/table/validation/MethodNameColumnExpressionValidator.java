@@ -3,16 +3,13 @@
 //
 package io.deephaven.server.table.validation;
 
-import com.github.javaparser.JavaParser;
-import com.github.javaparser.ParseProblemException;
-import com.github.javaparser.ParseResult;
-import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.lang.JavaExpressionParser;
 import io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils;
 import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
 import io.deephaven.engine.table.impl.select.*;
@@ -90,7 +87,7 @@ public class MethodNameColumnExpressionValidator extends VoidVisitorAdapter<Obje
         final List<String> dummyAssignments = new ArrayList<>();
         for (int ii = 0; ii < whereFilters.length; ++ii) {
             final WhereFilter sf = whereFilters[ii];
-            if (sf instanceof ConditionFilter) {
+            if (ColumnExpressionValidator.mayCompile(sf, definition)) {
                 dummyAssignments
                         .add(String.format("__boolean_placeholder_%d__ = (%s)", ii, conditionalExpressions[ii]));
             }
@@ -157,32 +154,15 @@ public class MethodNameColumnExpressionValidator extends VoidVisitorAdapter<Obje
         validateInvocations(timeConversionResult.getConvertedFormula());
     }
 
-    private final JavaParser staticJavaParser = new JavaParser();
-
     private void validateInvocations(String expression) {
         // copied, modified from QueryLanguageParser.java
         // before parsing, finish Deephaven-specific language features:
         expression = QueryLanguageParser.convertBackticks(expression);
         expression = QueryLanguageParser.convertSingleEquals(expression);
 
-        // then, parse into an AST
-        final ParseResult<Expression> result;
-        try {
-            synchronized (staticJavaParser) {
-                result = staticJavaParser.parseExpression(expression);
-            }
-        } catch (final ParseProblemException e) {
-            // in theory not possible, since we already parsed once
-            throw new IllegalStateException("Error occurred while re-parsing formula for validation", e);
-        }
-
-        // now that we finally have the AST...
-        // check method and constructor calls that weren't already checked
-        if (!result.isSuccessful()) {
-            throw new IllegalArgumentException(
-                    "Invalid expression " + expression + ": " + result.getProblems().toString());
-        }
-        result.getResult().ifPresent(expr -> expr.accept(this, null));
+        // then parse into an AST as the engine does, then check method and constructor calls that weren't already
+        // checked
+        JavaExpressionParser.parseExpression(expression).accept(this, null);
     }
 
     @Override

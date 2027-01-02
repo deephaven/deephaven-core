@@ -18,14 +18,30 @@ public interface ColumnExpressionValidator {
 
     void validateConditionFilters(List<ConditionFilter> conditionFilters, TableDefinition definition);
 
-    default void validateWhereFilters(List<WhereFilter> whereFilter, TableDefinition definition) {
-        validateConditionFilters(extractConditionFilters(whereFilter), definition);
+    /**
+     * Whether the engine may compile the string a filter was built from by {@link WhereFilterFactory}, when applied to
+     * a table with this definition: as a {@link ConditionFilter}, or as the formula a {@link MatchFilter} or
+     * {@link RangeFilter} fails over to when it cannot use its value.
+     *
+     * @param filter the filter
+     * @param definition the definition of the table to be filtered
+     * @return whether the filter's string must be validated as a formula
+     */
+    static boolean mayCompile(final WhereFilter filter, final TableDefinition definition) {
+        try (final Stream<ConditionFilter> compiled = ExtractConditionFilters.of(filter, definition)) {
+            return compiled.findAny().isPresent();
+        }
     }
 
-    private static List<ConditionFilter> extractConditionFilters(List<WhereFilter> whereFilters) {
+    default void validateWhereFilters(List<WhereFilter> whereFilter, TableDefinition definition) {
+        validateConditionFilters(extractConditionFilters(whereFilter, definition), definition);
+    }
+
+    private static List<ConditionFilter> extractConditionFilters(List<WhereFilter> whereFilters,
+            TableDefinition definition) {
         final List<ConditionFilter> conditionFilters = new ArrayList<>();
         for (final WhereFilter whereFilter : whereFilters) {
-            try (final Stream<ConditionFilter> stream = ExtractConditionFilters.of(whereFilter)) {
+            try (final Stream<ConditionFilter> stream = ExtractConditionFilters.of(whereFilter, definition)) {
                 stream.forEachOrdered(conditionFilters::add);
             }
         }

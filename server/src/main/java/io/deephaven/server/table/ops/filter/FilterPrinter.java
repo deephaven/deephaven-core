@@ -3,6 +3,7 @@
 //
 package io.deephaven.server.table.ops.filter;
 
+import io.deephaven.api.util.NameValidator;
 import io.deephaven.proto.backplane.grpc.CaseSensitivity;
 import io.deephaven.proto.backplane.grpc.CompareCondition;
 import io.deephaven.proto.backplane.grpc.Condition;
@@ -14,9 +15,13 @@ import io.deephaven.proto.backplane.grpc.Value;
 import org.apache.commons.text.StringEscapeUtils;
 import org.jetbrains.annotations.Nullable;
 
+import javax.lang.model.SourceVersion;
 import java.util.List;
+import java.util.Set;
 
 public class FilterPrinter implements FilterVisitor<Void> {
+    private static final Set<String> ROW_VARIABLES = Set.of("i", "ii", "k");
+
     private final StringBuilder sb = new StringBuilder();
     private final boolean escapeStrings;
 
@@ -175,6 +180,10 @@ public class FilterPrinter implements FilterVisitor<Void> {
             accept(target);
             sb.append(".");
         }
+        // Printed as formula text, so it must be a name, as a string literal must be escaped.
+        if (!SourceVersion.isName(method)) {
+            throw new IllegalArgumentException("Invalid method name: " + method);
+        }
         sb.append(method).append("(");
         for (int i = 0; i < argumentsList.size(); i++) {
             if (i != 0) {
@@ -248,7 +257,9 @@ public class FilterPrinter implements FilterVisitor<Void> {
     }
 
     private void onReference(Reference reference) {
-        sb.append(reference.getColumnName());
+        final String name = reference.getColumnName();
+        // The row variables are not column names, but a reference to one has always printed as that variable.
+        sb.append(ROW_VARIABLES.contains(name) ? name : NameValidator.validateColumnName(name));
     }
 
     private void onLiteral(Literal literal) {

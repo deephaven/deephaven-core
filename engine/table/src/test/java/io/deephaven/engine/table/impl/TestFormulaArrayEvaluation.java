@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.table.impl;
 
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.ArrayInitializerExpr;
 import com.github.javaparser.ast.expr.AssignExpr;
@@ -10,6 +11,7 @@ import com.github.javaparser.ast.expr.ConditionalExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.google.common.collect.Sets;
 import io.deephaven.base.Pair;
+import io.deephaven.base.string.cache.CompressedString;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.rowset.RowSet;
@@ -19,6 +21,8 @@ import io.deephaven.engine.table.ModifiedColumnSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.lang.JavaExpressionParser;
 import io.deephaven.engine.table.impl.select.ShiftedColumnDefinition;
+import io.deephaven.engine.table.impl.select.WhereFilterFactory;
+import io.deephaven.engine.table.impl.select.WhereFilterInvertedImpl;
 import io.deephaven.engine.table.impl.sources.ShiftedColumnSource;
 import io.deephaven.engine.table.impl.sources.SingleValueColumnSource;
 import io.deephaven.engine.table.impl.sources.ViewColumnSource;
@@ -40,6 +44,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
@@ -47,6 +53,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static io.deephaven.engine.table.impl.MemoizedOperationKey.SelectUpdateViewOrUpdateView.*;
@@ -792,6 +799,202 @@ public class TestFormulaArrayEvaluation {
         expressions = new String[] {"Y_[ii-1] + new Boolean(true)"};
         // ObjectCreationExpression toString has two spaces between new and expression
         singleResultColumnTest(expressions, -1L, "Y");
+    }
+
+    /**
+     * The shifted formula is parsed again, translating unicode escapes, so literals are reprinted with none left and
+     * are decoded strictly: a decoded backslash followed by a raw u is rejected. Each case is a formula and the end of
+     * its reprint, or null when it must be rejected.
+     */
+    @Test
+    public void shiftedFormulaLiteralsAreCanonicalTest() {
+        final String[][] cases = {
+                {"Y_[i-1] + \"\\u0009\"", " + \"\\t\""},
+                // The reprint's time-literal scan takes a char body of more than one character for a time literal.
+                {"Y_[i-1] + '\\u0009'", " + '\t'"},
+                {"Y_[i-1] + '\\\\'", " + '\\\\'"},
+                {"Y_[i-1] + \"\\u005cu0022 + new Object() + \\u005cu0022\"", null},
+                // The reprint is scanned for time literals as raw text, so an apostrophe in a string stays escaped.
+                {"Y_[i-1] + \"\\u0027ab\\u0027\"", " + \"\\047ab\\047\""},
+                // Literals inside method arguments and casts are reprinted the same way.
+                {"Y_[i-1] + \"\".concat(\"\\u0027ab\\u0027\")", ".concat(\"\\047ab\\047\")"},
+                {"Y_[i-1] + (String) \"\\u0027ab\\u0027\"", "(String) \"\\047ab\\047\""},
+                {"Y_[i-1] + \"\".concat(\"\\u005cu0022 + new Object() + \\u005cu0022\")", null},
+        };
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] testCase : cases) {
+            String reprint;
+            try {
+                reprint = ShiftedColumnsFactory
+                        .getShiftedColumnDefinitions(JavaExpressionParser.parseExpression(testCase[0])).getFirst();
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                // a strictly decoded literal, or the check of the reprint for escapes
+                reprint = null;
+            }
+            final boolean matches = testCase[1] == null ? reprint == null
+                    : reprint != null && reprint.endsWith(testCase[1]);
+            if (!matches) {
+                mismatches.add(testCase[0] + ": expected a reprint ending " + testCase[1] + ", got " + reprint);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * A shifted formula's reprint goes through the raw-text time-literal scan again, which must not find the
+     * apostrophes a string literal writes with escapes.
+     */
+    @Test
+    public void shiftedFormulaApostrophesTest() {
+        final Table input = TableTools.emptyTable(2).update("A = (int) i");
+        final String[][] cases = {
+                {"X = \"\" + A_[i-1] + \"\\u0027ab\\u0027\"", "0'ab'"},
+                {"X = \"\" + A_[i-1] + \"\\47PT1S\\47\"", "0'PT1S'"},
+                {"X = \"\" + A_[i-1] + \"\".concat(\"\\u0027ab\\u0027\")", "0'ab'"},
+                {"X = \"\" + A_[i-1] + (String) \"\\u0027ab\\u0027\"", "0'ab'"},
+                {"X = \"\" + A_[i-1] + \"\".concat(\"\\47PT1S\\47\")", "0'PT1S'"},
+        };
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] testCase : cases) {
+            String value;
+            try {
+                value = String.valueOf(input.update(testCase[0]).getColumnSource("X").get(1));
+            } catch (RuntimeException e) {
+                value = "threw " + e;
+            }
+            if (!value.equals(testCase[1])) {
+                mismatches.add(testCase[0] + ": expected " + testCase[1] + ", got " + value);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * The engine builds a shifted formula's column or filter from its reprint, which must keep each literal's value.
+     */
+    @Test
+    public void shiftedFormulaLiteralValuesTest() {
+        final Table strings = TableTools.newTable(TableTools.stringCol("S", "it's", "it's", "x"));
+        final Table ordered = TableTools.newTable(TableTools.stringCol("S", "it(s", "x"));
+        final Table controls = TableTools.newTable(TableTools.stringCol("S", "a\tb", "a\tb", "x"));
+        final Table separators = TableTools.newTable(TableTools.stringCol("S", "x\u2028 y", "x\u2028 y", "x"));
+        final Table ints = TableTools.emptyTable(2).update("A = (int) i");
+        final Table floats = TableTools.newTable(TableTools.floatCol("F", 0.1f, 0.1f, 0.2f));
+        final Table doubles = TableTools.newTable(TableTools.doubleCol("D", -0.0, -0.0, 1.0));
+        final Table letters = TableTools.newTable(TableTools.stringCol("S", "a", "a", "b"));
+        final Table chars = TableTools.newTable(TableTools.charCol("C", 'a', 'a', '\t', '\t'));
+        final Table compressed = TableTools.newTable(TableTools.col("S", new CompressedString("it's"),
+                new CompressedString("it's"), new CompressedString("x"), new CompressedString("x")));
+        final CompressedString a = new CompressedString("A");
+        final Table compressedAs = TableTools.newTable(TableTools.col("S", a, a, a, a));
+        final Instant instant = Instant.parse("2020-01-01T00:00:00Z");
+        final Table instants = TableTools.newTable(TableTools.instantCol("T", instant, instant, instant));
+        final Table apostrophes = TableTools.newTable(TableTools.charCol("C", '\'', '\'', 'x', 'x'));
+        // description, operation, expected result
+        final List<Object[]> cases = List.of(
+                // A match or range filter, as the same filter unshifted makes
+                new Object[] {"where float equals double literal",
+                        (Supplier<Object>) () -> floats.where("F_[i-1] == 0.1").size(), 2L},
+                new Object[] {"where float greater than double literal",
+                        (Supplier<Object>) () -> floats.where("F_[i-1] > 0.1").size(), 0L},
+                new Object[] {"where negative zero less than zero",
+                        (Supplier<Object>) () -> doubles.where("D_[i-1] < 0.0").size(), 1L},
+                new Object[] {"where string equals char literal",
+                        (Supplier<Object>) () -> letters.where("S_[i-1] == 'a'").size(), 2L},
+                new Object[] {"where int equals double literal, a match filter that fails over",
+                        (Supplier<Object>) () -> ints.where("A_[i-1] == 0.0").size(), 1L},
+                new Object[] {"where compressed string equals apostrophe",
+                        (Supplier<Object>) () -> compressed.where("S_[i-1] == \"it's\"").size(), 2L},
+                new Object[] {"where compressed string not equal to apostrophe",
+                        (Supplier<Object>) () -> compressed.where("S_[i-1] != \"it's\"").size(), 2L},
+                // A condition filter, whose apostrophes stay escaped from the time-literal scan
+                new Object[] {"where compressed string less than two apostrophes around a time zone",
+                        (Supplier<Object>) () -> compressedAs.where("S_[i-1] < \"\\47ET\\47\"").size(), 1L},
+                new Object[] {"where compressed string less than two apostrophes",
+                        (Supplier<Object>) () -> compressedAs.where("S_[i-1] < \"it\\47s Bob\\47s\"").size(), 4L},
+                new Object[] {"where instant equals two apostrophes",
+                        (Supplier<Object>) () -> instants.where("T_[i-1] == \"it\\47s Bob\\47s\"").size(), 0L},
+                new Object[] {"where instant equals one apostrophe",
+                        (Supplier<Object>) () -> instants.where("T_[i-1] == \"it\\47s\"").size(), 0L},
+                new Object[] {"where char equals apostrophe string",
+                        (Supplier<Object>) () -> apostrophes.where("C_[i-1] == \"'\"").size(), 2L},
+                new Object[] {"where apostrophe", (Supplier<Object>) () -> strings.where("S_[i-1] == \"it's\"").size(),
+                        2L},
+                new Object[] {"where range apostrophe",
+                        (Supplier<Object>) () -> ordered.where("S_[i-1] > \"it's\"").size(), 1L},
+                new Object[] {"where raw tab in string",
+                        (Supplier<Object>) () -> controls.where("S_[i-1] == \"a\tb\"").size(), 2L},
+                new Object[] {"where escaped tab in string",
+                        (Supplier<Object>) () -> controls.where("S_[i-1] == \"a\\tb\"").size(), 2L},
+                new Object[] {"where line separator in string",
+                        (Supplier<Object>) () -> separators.where("S_[i-1] == \"x\\u2028 y\"").size(), 2L},
+                new Object[] {"update line separator in string",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + \"\\u2028\" + A")
+                                .getColumnSource("X").get(1),
+                        "0\u20281"},
+                new Object[] {"update raw tab in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\t'").getColumnSource("X").get(1),
+                        "0\t"},
+                new Object[] {"update raw control in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u001a'").getColumnSource("X")
+                                .get(1),
+                        "0\u001a"},
+                new Object[] {"update raw line separator in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u2028'").getColumnSource("X")
+                                .get(1),
+                        "0\u2028"},
+                new Object[] {"update raw NUL in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u0000'").getColumnSource("X")
+                                .get(1),
+                        "0\u0000"},
+                new Object[] {"update raw DEL in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u007f'").getColumnSource("X")
+                                .get(1),
+                        "0\u007f"},
+                new Object[] {"update raw next line in char",
+                        (Supplier<Object>) () -> ints.update("X = \"\" + A_[i-1] + '\u0085'").getColumnSource("X")
+                                .get(1),
+                        "0\u0085"},
+                new Object[] {"where char literal",
+                        (Supplier<Object>) () -> chars.where("C_[i-1] == 'a'").size(), 2L},
+                new Object[] {"where raw tab char literal",
+                        (Supplier<Object>) () -> chars.where("C_[i-1] == '\t'").size(), 1L},
+                new Object[] {"where inverted apostrophe",
+                        (Supplier<Object>) () -> strings.where(WhereFilterInvertedImpl.of(
+                                WhereFilterFactory.getExpression("S_[i-1] == \"it's\""))).size(),
+                        1L},
+                new Object[] {"where serial apostrophe",
+                        (Supplier<Object>) () -> strings.where(
+                                WhereFilterFactory.getExpression("S_[i-1] == \"it's\"").withSerial()).size(),
+                        2L},
+                new Object[] {"update shifted column alone",
+                        (Supplier<Object>) () -> ints.update("X = A_[i-1]").getColumnSource("X").get(1), 0});
+        final List<String> mismatches = new ArrayList<>();
+        for (final Object[] testCase : cases) {
+            Object value;
+            try {
+                value = ((Supplier<?>) testCase[1]).get();
+            } catch (RuntimeException e) {
+                value = "threw " + e;
+            }
+            if (!testCase[2].equals(value)) {
+                mismatches.add(testCase[0] + ": expected " + testCase[2] + ", got " + value);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    @Test
+    public void shiftedReprintWithUnicodeEscapeIsRejectedTest() {
+        // The engine parses the reprint again, translating escapes, and no validator sees it. Parsed here without
+        // translation or comment removal, so a comment the reprint prints still holds an escape.
+        Assert.assertNotNull(ShiftedColumnsFactory
+                .getShiftedColumnDefinitions(StaticJavaParser.parseExpression("Y_[i-1] + (String) \"x\"")));
+
+        final IllegalStateException e = Assert.assertThrows(IllegalStateException.class,
+                () -> ShiftedColumnsFactory.getShiftedColumnDefinitions(StaticJavaParser
+                        .parseExpression("Y_[i-1] + (/* \\u0041 */ String) \"x\"")));
+        Assert.assertTrue(e.getMessage(), e.getMessage().startsWith("Generated source contains a unicode escape"));
     }
 
     @SuppressWarnings("SameParameterValue")

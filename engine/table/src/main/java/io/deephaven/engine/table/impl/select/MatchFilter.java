@@ -119,6 +119,31 @@ public class MatchFilter extends WhereFilterImpl implements ExposesChunkFilter, 
     }
 
     /**
+     * The {@link ConditionFilter} that {@link #init} compiles and delegates to for a table with this definition,
+     * because it cannot convert this filter's values, for a validator to inspect before init.
+     *
+     * @param tableDefinition the definition of the table to be filtered
+     * @return the failover filter, or null if init would use the values, or this filter has no failover, or init would
+     *         fail
+     */
+    @InternalUseOnly
+    @Nullable
+    public ConditionFilter getFailoverFilterFor(@NotNull final TableDefinition tableDefinition) {
+        if (failoverFilter == null) {
+            return null;
+        }
+        // init on a copy, with a processor that is never told to compile, shows whether init fails over for this table
+        final MatchFilter copy = (MatchFilter) copy();
+        try {
+            copy.init(tableDefinition, QueryCompilerRequestProcessor.batch());
+        } catch (final RuntimeException e) {
+            // init cannot fail over either, so it compiles nothing
+            return null;
+        }
+        return copy.getFailoverFilter();
+    }
+
+    /**
      * {@inheritDoc}
      * <p>
      * The renamed filter keeps the values this filter converted, rather than converting the values again against the

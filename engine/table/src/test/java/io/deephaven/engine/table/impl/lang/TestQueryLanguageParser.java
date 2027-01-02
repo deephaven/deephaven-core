@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.table.impl.lang;
 
+import com.github.javaparser.StaticJavaParser;
 import groovy.lang.Closure;
 import io.deephaven.base.Pair;
 import io.deephaven.base.testing.JMockRule;
@@ -32,6 +33,7 @@ import java.awt.*;
 import java.time.Instant;
 import java.util.List;
 import java.util.*;
+import java.util.function.Function;
 
 import static io.deephaven.engine.table.ColumnDefinition.ColumnType;
 import static io.deephaven.engine.table.impl.lang.QueryLanguageParser.isWideningPrimitiveConversion;
@@ -531,10 +533,103 @@ public class TestQueryLanguageParser {
         resultExpression = "'\"'";
         check(expression, resultExpression, char.class, new String[] {});
 
-        // Test a crazy unicode character. (This is an arrow - ↳ - U+21b3)
+        // Test a crazy unicode character. (This is an arrow - ↳ - U+21b3) The parser decodes the escape, so the
+        // result holds the character itself.
         expression = "'\\u21b3'";
-        resultExpression = "'\\u21b3'";
+        resultExpression = "'\u21b3'";
         check(expression, resultExpression, char.class, new String[] {});
+    }
+
+    /**
+     * javac translates unicode escapes before lexing, so the parser does too, and prints literals with no unicode
+     * escape left for javac to translate. Each case is a formula, with its raw backslashes, and the converted
+     * expression, or null when the parser must reject it.
+     */
+    @Test
+    public void testUnicodeEscapes() {
+        final String[][] cases = {
+                // An escaped quote ends the literal, so the hidden constructor is a visible node.
+                {"\"\\u0022 + new Object() + \\u0022\"", "\"\" + new Object() + \"\""},
+                // Escapes in an identifier: here, an explicit method type argument hiding a constructor.
+                {"\"\".<String\\u003etoString\\u0028\\u0029\\u002bnew\\u0020Object\\u0028\\u0029\\u002b\\u0022\\u0022"
+                        + "\\u002e\\u003cString>toString()",
+                        "\"\".<String>toString() + new Object() + \"\".<String>toString()"},
+                {"my\\u0049nt", "myInt"},
+                // An escaped line feed ends a line comment.
+                {"myInt // \\u000a + 1", "plus(myInt, 1)"},
+                {"\"\\u00b0\"", "\"\u00b0\""},
+                {"'\\u0022'", "'\"'"},
+                {"\"\\u005c\\u0022\"", "\"\\\"\""},
+                {"'\\u005c\\u005c'", "'\\\\'"},
+                // An escaped backslash is not a unicode escape.
+                {"\"\\\\u0041\"", "\"\\\\u0041\""},
+                {"\"a\\u0009b\"", "\"a\\tb\""},
+                {"\"\\s\"", "\" \""},
+                {"\"a\\bb\\fc\\nd\\re\"", "\"a\\bb\\fc\\nd\\re\""},
+                // An apostrophe is printed in octal in a string, escaped in a char.
+                {"\"\\'\"", "\"\\047\""},
+                {"'\\''", "'\\''"},
+                {"\"\\101\"", "\"A\""},
+                // An octal escape starting with 4 to 7 takes at most two digits.
+                {"\"\\400\"", "\" 0\""},
+                {"\"\\777\"", "\"?7\""},
+                {"\"\\377\"", "\"\u00ff\""},
+                {"\"\\0\"", "\"\\000\""},
+                {"'\\101'", "'A'"},
+                {"'\\u0009'", "'\\t'"},
+                // Any number of u's makes one escape.
+                {"\"\\uuuu0041\"", "\"A\""},
+                // A control character without a short escape is printed in octal.
+                {"\"a\\u001a\"", "\"a\\032\""},
+                // Comments are removed, so none reaches javac, where a translated escape could end it early.
+                {"(/* \\u005cu002a/ String) (\"\" + new Object()) + (/* */ String) myString", "(String) myString"},
+                // A comment after the last node in parentheses is attached to none.
+                {"myInt + (1 /* \\u0041 */)", "plus(myInt, (1))"},
+                // A translated backslash and a raw u: javac rejects the result as an illegal escape sequence.
+                {"\"\\u005cu0022\"", "rejected: Illegal escape sequence \\u in literal"},
+                // A translated line terminator or quote is a raw one, so the literal does not lex.
+                {"\"a\\u000ab\"", "rejected: Lexical error at line 1, column 3.  Encountered: \"\\n\""},
+                {"'\\u0027'", "rejected: Lexical error at line 1, column 2.  Encountered: \"\\'\""},
+        };
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] testCase : cases) {
+            String converted;
+            try {
+                converted = new QueryLanguageParser(testCase[0], packageImports, classImports, staticImports,
+                        variables, variableParameterizedTypes, null, null, true, true,
+                        PyCallableWrapperDummyImpl.class.getName(), null).getResult().getConvertedExpression();
+            } catch (QueryLanguageParseException e) {
+                converted = "rejected: " + e.getMessage();
+            }
+            final boolean matches = testCase[1].startsWith("rejected: ")
+                    ? converted.startsWith("rejected: ") && converted.contains(testCase[1].substring(10))
+                    : testCase[1].equals(converted);
+            if (!matches) {
+                mismatches.add(testCase[0] + ": expected " + testCase[1] + ", got "
+                        + converted.substring(0, Math.min(converted.length(), 400)));
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * The parser translates escapes and removes comments, so no formula reaches the last check that nothing javac would
+     * translate remains in the printed source. Parse without either step to reach it: the printer keeps a comment on a
+     * cast type.
+     */
+    @Test
+    public void testPrintedSourceWithUnicodeEscapeIsRejected() throws QueryLanguageParseException {
+        final QueryLanguageParser parser = new QueryLanguageParser("myString", packageImports, classImports,
+                staticImports, variables, variableParameterizedTypes, null, null, true, false,
+                PyCallableWrapperDummyImpl.class.getName(), null);
+
+        assertEquals(String.class, parser.printExpression(StaticJavaParser.parseExpression("(String) myString"),
+                QueryLanguageParser.VisitArgs.create()));
+
+        final IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> parser.printExpression(StaticJavaParser.parseExpression("(/* \\u0041 */ String) myString"),
+                        QueryLanguageParser.VisitArgs.create()));
+        assertTrue(e.getMessage(), e.getMessage().startsWith("Generated source contains a unicode escape"));
     }
 
     @Test
@@ -1908,6 +2003,60 @@ public class TestQueryLanguageParser {
                     assertEquals(1000f, ((PyCallableWrapper.ConstantChunkArgument) argument).getValue());
                 }
             }
+        }
+    }
+
+    /** A vectorized call receives a string or char literal's value, not its printed body. */
+    @Test
+    public void testVectorizedStringAndCharLiteralArguments() throws Exception {
+        final List<PyCallableWrapper.ChunkArgument> chunkArguments = new ArrayList<>();
+        final Function<Class<?>, PyCallableWrapper> recording = type -> new PyCallableWrapperDummyImpl(List.of(type)) {
+            @Override
+            public Signature getSignature() {
+                return new Signature(List.of(new Parameter("x", Set.of(type))), Object.class);
+            }
+
+            @Override
+            public boolean isVectorizableReturnType() {
+                return true;
+            }
+
+            @Override
+            public void addChunkArgument(final ChunkArgument chunkArgument) {
+                chunkArguments.add(chunkArgument);
+            }
+        };
+        variables.put("myStringCallable", PyCallableWrapper.class);
+        variables.put("myCharCallable", PyCallableWrapper.class);
+
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            ExecutionContext.getContext().getQueryScope().putParam("myStringCallable", recording.apply(String.class));
+            ExecutionContext.getContext().getQueryScope().putParam("myCharCallable", recording.apply(char.class));
+
+            // formula, printed call, value the callable receives
+            final Object[][] cases = {
+                    {"myStringCallable(\"it's\")", "myStringCallable.call(\"it\\047s\")", "it's"},
+                    {"myStringCallable(\"a\\tb\")", "myStringCallable.call(\"a\\tb\")", "a\tb"},
+                    {"myStringCallable(\"\\\"\")", "myStringCallable.call(\"\\\"\")", "\""},
+                    {"myCharCallable('x')", "myCharCallable.call('x')", 'x'},
+                    {"myCharCallable('\\'')", "myCharCallable.call('\\'')", '\''},
+            };
+            final List<String> mismatches = new ArrayList<>();
+            for (final Object[] testCase : cases) {
+                chunkArguments.clear();
+                check((String) testCase[0], (String) testCase[1], Object.class,
+                        new String[] {((String) testCase[0]).substring(0, ((String) testCase[0]).indexOf('('))});
+                final List<Object> values = new ArrayList<>();
+                chunkArguments.forEach(
+                        argument -> values.add(((PyCallableWrapper.ConstantChunkArgument) argument).getValue()));
+                if (!values.equals(List.of(testCase[2]))) {
+                    mismatches.add(testCase[0] + ": expected " + testCase[2].getClass().getSimpleName() + " ["
+                            + testCase[2] + "], got " + values + " "
+                            + values.stream().map(v -> v == null ? "null" : v.getClass().getSimpleName()).toList());
+                }
+            }
+            assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
         }
     }
 
