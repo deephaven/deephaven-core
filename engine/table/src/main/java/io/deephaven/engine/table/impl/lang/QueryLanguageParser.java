@@ -2892,8 +2892,9 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             pyCallableWrapper.addChunkArgument(
                     new ConstantChunkArgument(((BooleanLiteralExpr) expression).getValue(), boolean.class));
         } else if (argType == String.class) {
-            pyCallableWrapper.addChunkArgument(
-                    new ConstantChunkArgument(((StringLiteralExpr) expression).getValue(), String.class));
+            // getValue() is the literal's body as printed; Python gets the value.
+            pyCallableWrapper.addChunkArgument(new ConstantChunkArgument(
+                    JavaLiterals.decode(((StringLiteralExpr) expression).getValue()), String.class));
         } else if (argType == float.class) {
             pyCallableWrapper.addChunkArgument(
                     new ConstantChunkArgument(
@@ -2905,8 +2906,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         } else if (argType == NULL_CLASS) {
             pyCallableWrapper.addChunkArgument(new ConstantChunkArgument(null, NULL_CLASS));
         } else if (argType == char.class) {
-            pyCallableWrapper
-                    .addChunkArgument(new ConstantChunkArgument(((CharLiteralExpr) expression).getValue(), char.class));
+            pyCallableWrapper.addChunkArgument(new ConstantChunkArgument(
+                    JavaLiterals.decode(((CharLiteralExpr) expression).getValue()).charAt(0), char.class));
         } else {
             throw new IllegalStateException("Unrecognized literal expression type: " + argType);
         }

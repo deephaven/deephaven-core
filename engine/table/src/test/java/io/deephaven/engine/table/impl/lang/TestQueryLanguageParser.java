@@ -33,6 +33,7 @@ import java.awt.*;
 import java.time.Instant;
 import java.util.List;
 import java.util.*;
+import java.util.function.Function;
 
 import static io.deephaven.engine.table.ColumnDefinition.ColumnType;
 import static io.deephaven.engine.table.impl.lang.QueryLanguageParser.isWideningPrimitiveConversion;
@@ -2002,6 +2003,60 @@ public class TestQueryLanguageParser {
                     assertEquals(1000f, ((PyCallableWrapper.ConstantChunkArgument) argument).getValue());
                 }
             }
+        }
+    }
+
+    /** A vectorized call receives a string or char literal's value, not its printed body. */
+    @Test
+    public void testVectorizedStringAndCharLiteralArguments() throws Exception {
+        final List<PyCallableWrapper.ChunkArgument> chunkArguments = new ArrayList<>();
+        final Function<Class<?>, PyCallableWrapper> recording = type -> new PyCallableWrapperDummyImpl(List.of(type)) {
+            @Override
+            public Signature getSignature() {
+                return new Signature(List.of(new Parameter("x", Set.of(type))), Object.class);
+            }
+
+            @Override
+            public boolean isVectorizableReturnType() {
+                return true;
+            }
+
+            @Override
+            public void addChunkArgument(final ChunkArgument chunkArgument) {
+                chunkArguments.add(chunkArgument);
+            }
+        };
+        variables.put("myStringCallable", PyCallableWrapper.class);
+        variables.put("myCharCallable", PyCallableWrapper.class);
+
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().open()) {
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().enableUnitTestMode();
+            ExecutionContext.getContext().getQueryScope().putParam("myStringCallable", recording.apply(String.class));
+            ExecutionContext.getContext().getQueryScope().putParam("myCharCallable", recording.apply(char.class));
+
+            // formula, printed call, value the callable receives
+            final Object[][] cases = {
+                    {"myStringCallable(\"it's\")", "myStringCallable.call(\"it\\047s\")", "it's"},
+                    {"myStringCallable(\"a\\tb\")", "myStringCallable.call(\"a\\tb\")", "a\tb"},
+                    {"myStringCallable(\"\\\"\")", "myStringCallable.call(\"\\\"\")", "\""},
+                    {"myCharCallable('x')", "myCharCallable.call('x')", 'x'},
+                    {"myCharCallable('\\'')", "myCharCallable.call('\\'')", '\''},
+            };
+            final List<String> mismatches = new ArrayList<>();
+            for (final Object[] testCase : cases) {
+                chunkArguments.clear();
+                check((String) testCase[0], (String) testCase[1], Object.class,
+                        new String[] {((String) testCase[0]).substring(0, ((String) testCase[0]).indexOf('('))});
+                final List<Object> values = new ArrayList<>();
+                chunkArguments.forEach(
+                        argument -> values.add(((PyCallableWrapper.ConstantChunkArgument) argument).getValue()));
+                if (!values.equals(List.of(testCase[2]))) {
+                    mismatches.add(testCase[0] + ": expected " + testCase[2].getClass().getSimpleName() + " ["
+                            + testCase[2] + "], got " + values + " "
+                            + values.stream().map(v -> v == null ? "null" : v.getClass().getSimpleName()).toList());
+                }
+            }
+            assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
         }
     }
 
