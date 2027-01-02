@@ -37,7 +37,7 @@ public enum TransformToFinalFormula implements WhereFilter.Visitor<WhereFilter> 
             // The reprint escapes an apostrophe as \047 only to keep it from the time-literal scan. A match or range
             // filter reads the apostrophe as written, and converts its value to the column type where a condition
             // filter may not (CompressedString).
-            final String restored = restoreApostrophes(reprint);
+            final String restored = restoreApostrophe(reprint);
             if (restored != null) {
                 final WhereFilter typed = WhereFilterFactory.getExpression(restored);
                 if (typed instanceof MatchFilter || typed instanceof RangeFilter) {
@@ -55,23 +55,18 @@ public enum TransformToFinalFormula implements WhereFilter.Visitor<WhereFilter> 
     }
 
     /**
-     * Returns the reprint with each {@code \047} replaced by an apostrophe, or null if any other backslash remains or
-     * the result does not read as written.
+     * Returns the reprint with its one {@code \047} replaced by an apostrophe, or null if it holds any other escape or
+     * apostrophe, or does not then read as written. A match or range filter compiles its text when it fails over, and
+     * the time-literal scan would read the text between two apostrophes as a time literal.
      */
-    private static String restoreApostrophes(final String reprint) {
-        final StringBuilder restored = new StringBuilder(reprint.length());
-        for (int i = 0; i < reprint.length(); i++) {
-            final char c = reprint.charAt(i);
-            if (c != '\\') {
-                restored.append(c);
-            } else if (reprint.startsWith("047", i + 1)) {
-                restored.append('\'');
-                i += 3;
-            } else {
-                return null;
-            }
+    private static String restoreApostrophe(final String reprint) {
+        final int escape = reprint.indexOf('\\');
+        if (escape < 0 || !reprint.startsWith("047", escape + 1) || reprint.indexOf('\\', escape + 1) >= 0
+                || reprint.indexOf('\'') >= 0) {
+            return null;
         }
-        return readsAsWritten(restored.toString()) ? restored.toString() : null;
+        final String restored = reprint.substring(0, escape) + '\'' + reprint.substring(escape + 4);
+        return readsAsWritten(restored) ? restored : null;
     }
 
     @Override

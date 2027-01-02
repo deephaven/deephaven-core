@@ -44,6 +44,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedList;
@@ -884,6 +885,11 @@ public class TestFormulaArrayEvaluation {
         final Table chars = TableTools.newTable(TableTools.charCol("C", 'a', 'a', '\t', '\t'));
         final Table compressed = TableTools.newTable(TableTools.col("S", new CompressedString("it's"),
                 new CompressedString("it's"), new CompressedString("x"), new CompressedString("x")));
+        final CompressedString a = new CompressedString("A");
+        final Table compressedAs = TableTools.newTable(TableTools.col("S", a, a, a, a));
+        final Instant instant = Instant.parse("2020-01-01T00:00:00Z");
+        final Table instants = TableTools.newTable(TableTools.instantCol("T", instant, instant, instant));
+        final Table apostrophes = TableTools.newTable(TableTools.charCol("C", '\'', '\'', 'x', 'x'));
         // description, operation, expected result
         final List<Object[]> cases = List.of(
                 // A match or range filter, as the same filter unshifted makes
@@ -901,6 +907,17 @@ public class TestFormulaArrayEvaluation {
                         (Supplier<Object>) () -> compressed.where("S_[i-1] == \"it's\"").size(), 2L},
                 new Object[] {"where compressed string not equal to apostrophe",
                         (Supplier<Object>) () -> compressed.where("S_[i-1] != \"it's\"").size(), 2L},
+                // A condition filter, whose apostrophes stay escaped from the time-literal scan
+                new Object[] {"where compressed string less than two apostrophes around a time zone",
+                        (Supplier<Object>) () -> compressedAs.where("S_[i-1] < \"\\47ET\\47\"").size(), 1L},
+                new Object[] {"where compressed string less than two apostrophes",
+                        (Supplier<Object>) () -> compressedAs.where("S_[i-1] < \"it\\47s Bob\\47s\"").size(), 4L},
+                new Object[] {"where instant equals two apostrophes",
+                        (Supplier<Object>) () -> instants.where("T_[i-1] == \"it\\47s Bob\\47s\"").size(), 0L},
+                new Object[] {"where instant equals one apostrophe",
+                        (Supplier<Object>) () -> instants.where("T_[i-1] == \"it\\47s\"").size(), 0L},
+                new Object[] {"where char equals apostrophe string",
+                        (Supplier<Object>) () -> apostrophes.where("C_[i-1] == \"'\"").size(), 2L},
                 new Object[] {"where apostrophe", (Supplier<Object>) () -> strings.where("S_[i-1] == \"it's\"").size(),
                         2L},
                 new Object[] {"where range apostrophe",
