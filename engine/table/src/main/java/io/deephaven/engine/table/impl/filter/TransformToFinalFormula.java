@@ -8,6 +8,7 @@ import io.deephaven.engine.table.impl.select.ConditionFilter;
 import io.deephaven.engine.table.impl.select.ConjunctiveFilter;
 import io.deephaven.engine.table.impl.select.DisjunctiveFilter;
 import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.table.impl.select.WhereFilterWithDeclaredBarriersImpl;
 import io.deephaven.engine.table.impl.select.WhereFilterInvertedImpl;
 import io.deephaven.engine.table.impl.select.WhereFilterWithRespectedBarriersImpl;
@@ -24,12 +25,20 @@ public enum TransformToFinalFormula implements WhereFilter.Visitor<WhereFilter> 
     public WhereFilter visitOther(WhereFilter filter) {
         if (filter instanceof AbstractConditionFilter
                 && ((AbstractConditionFilter) filter).hasConstantArrayAccess()) {
-            // Not WhereFilterFactory: its match and range filters take a literal's printed body as its value.
-            return ConditionFilter
-                    .createConditionFilter(
-                            ((AbstractConditionFilter) filter).getFormulaShiftedColumnDefinitions().getFirst());
+            final String reprint = ((AbstractConditionFilter) filter).getFormulaShiftedColumnDefinitions().getFirst();
+            // WhereFilterFactory's match and range filters take a literal's printed body as its value, and its
+            // patterns stop at a line terminator. The reprint holds a backslash or line terminator only inside a
+            // literal; without them it is read as the same filter unshifted would be.
+            return readsAsWritten(reprint)
+                    ? WhereFilterFactory.getExpression(reprint)
+                    : ConditionFilter.createConditionFilter(reprint);
         }
         return filter;
+    }
+
+    private static boolean readsAsWritten(final String reprint) {
+        return reprint.chars().noneMatch(c -> c == '\\' || c == '\n' || c == '\r' || c == '\u0085'
+                || c == '\u2028' || c == '\u2029');
     }
 
     @Override

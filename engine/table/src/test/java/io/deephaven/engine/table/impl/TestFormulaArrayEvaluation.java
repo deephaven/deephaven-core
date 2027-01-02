@@ -875,8 +875,20 @@ public class TestFormulaArrayEvaluation {
         final Table controls = TableTools.newTable(TableTools.stringCol("S", "a\tb", "a\tb", "x"));
         final Table separators = TableTools.newTable(TableTools.stringCol("S", "x\u2028 y", "x\u2028 y", "x"));
         final Table ints = TableTools.emptyTable(2).update("A = (int) i");
+        final Table floats = TableTools.newTable(TableTools.floatCol("F", 0.1f, 0.1f, 0.2f));
+        final Table doubles = TableTools.newTable(TableTools.doubleCol("D", -0.0, -0.0, 1.0));
+        final Table letters = TableTools.newTable(TableTools.stringCol("S", "a", "a", "b"));
         // description, operation, expected result
         final List<Object[]> cases = List.of(
+                // A match or range filter, as the same filter unshifted makes
+                new Object[] {"where float equals double literal",
+                        (Supplier<Object>) () -> floats.where("F_[i-1] == 0.1").size(), 2L},
+                new Object[] {"where float greater than double literal",
+                        (Supplier<Object>) () -> floats.where("F_[i-1] > 0.1").size(), 0L},
+                new Object[] {"where negative zero less than zero",
+                        (Supplier<Object>) () -> doubles.where("D_[i-1] < 0.0").size(), 1L},
+                new Object[] {"where string equals char literal",
+                        (Supplier<Object>) () -> letters.where("S_[i-1] == 'a'").size(), 2L},
                 new Object[] {"where apostrophe", (Supplier<Object>) () -> strings.where("S_[i-1] == \"it's\"").size(),
                         2L},
                 new Object[] {"where range apostrophe",
