@@ -112,32 +112,32 @@ class CombinedDockerRunTask extends AbstractDockerRemoteApiTask {
                 }
             }
         } finally {
-            if (containerId == null) {
-                return;
-            }
-            // Copy output to internal output directory
-            CopyArchiveFromContainerCmd copyCommand = dockerClient.copyArchiveFromContainerCmd(containerId, remotePath.get())
-            logger.quiet "Copying '${remotePath.get()}' from container with ID '${containerId}' to '${outputDir.get()}'."
-            InputStream tarStream
-            try {
-                tarStream = copyCommand.exec()
+            // No return here: it would discard the exception of a container that couldn't be created
+            if (containerId != null) {
+                // Copy output to internal output directory
+                CopyArchiveFromContainerCmd copyCommand = dockerClient.copyArchiveFromContainerCmd(containerId, remotePath.get())
+                logger.quiet "Copying '${remotePath.get()}' from container with ID '${containerId}' to '${outputDir.get()}'."
+                InputStream tarStream
+                try {
+                    tarStream = copyCommand.exec()
 
-                def hostDestination = outputDir.get().asFile
+                    def hostDestination = outputDir.get().asFile
 
-                hostDestination.deleteDir()
-                copyFile(tarStream, hostDestination)
-            } finally {
-                tarStream?.close()
-            }
+                    hostDestination.deleteDir()
+                    copyFile(tarStream, hostDestination)
+                } finally {
+                    tarStream?.close()
+                }
 
-            RemoveContainerCmd removeCommand = dockerClient.removeContainerCmd(containerId)
-            removeCommand.withRemoveVolumes(true)
-            removeCommand.withForce(true)
-            logger.quiet "Removing container with ID '${containerId}'."
-            try {
-                removeCommand.exec()
-            } catch (Exception ignored) {
-                // Failure is possible if some other part of the task failed
+                RemoveContainerCmd removeCommand = dockerClient.removeContainerCmd(containerId)
+                removeCommand.withRemoveVolumes(true)
+                removeCommand.withForce(true)
+                logger.quiet "Removing container with ID '${containerId}'."
+                try {
+                    removeCommand.exec()
+                } catch (Exception ignored) {
+                    // Failure is possible if some other part of the task failed
+                }
             }
         }
     }
