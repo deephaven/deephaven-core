@@ -17,8 +17,11 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
 import java.util.List;
+import java.util.Set;
 
 public class FilterPrinter implements FilterVisitor<Void> {
+    private static final Set<String> ROW_VARIABLES = Set.of("i", "ii", "k");
+
     private final StringBuilder sb = new StringBuilder();
     private final boolean escapeStrings;
 
@@ -254,7 +257,9 @@ public class FilterPrinter implements FilterVisitor<Void> {
     }
 
     private void onReference(Reference reference) {
-        sb.append(NameValidator.validateColumnName(reference.getColumnName()));
+        final String name = reference.getColumnName();
+        // The row variables are not column names, but a reference to one has always printed as that variable.
+        sb.append(ROW_VARIABLES.contains(name) ? name : NameValidator.validateColumnName(name));
     }
 
     private void onLiteral(Literal literal) {

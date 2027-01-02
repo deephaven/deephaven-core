@@ -110,6 +110,10 @@ public class StructuredFilterNamesTest extends GrpcTableOperationTestBase<Filter
         return Value.newBuilder().setLiteral(Literal.newBuilder().setStringValue(value)).build();
     }
 
+    private static Value number(final long value) {
+        return Value.newBuilder().setLiteral(Literal.newBuilder().setLongValue(value)).build();
+    }
+
     private static Condition equal(final Value lhs, final Value rhs) {
         return Condition.newBuilder().setCompare(CompareCondition.newBuilder()
                 .setOperation(CompareCondition.CompareOperation.EQUALS).setLhs(lhs).setRhs(rhs)).build();
@@ -173,6 +177,12 @@ public class StructuredFilterNamesTest extends GrpcTableOperationTestBase<Filter
                 new Object[] {"table", (Consumer<Condition>) this::filterTable, onTimestamp},
                 new Object[] {"table columns", (Consumer<Condition>) this::filterTable, columns},
                 new Object[] {"table method", (Consumer<Condition>) this::filterTable, method},
+                new Object[] {"table row variable i", (Consumer<Condition>) this::filterTable,
+                        equal(reference("i"), number(1))},
+                new Object[] {"table row variable ii", (Consumer<Condition>) this::filterTable,
+                        equal(reference("ii"), number(1))},
+                new Object[] {"table row variable k", (Consumer<Condition>) this::filterTable,
+                        equal(reference("k"), number(1))},
                 new Object[] {"rollup", (Consumer<Condition>) this::filterRollup, onTimestamp},
                 new Object[] {"rollup group-by", (Consumer<Condition>) this::filterRollup, onGroupBy},
                 new Object[] {"tree", (Consumer<Condition>) this::filterTree, onTimestamp},
