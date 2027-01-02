@@ -892,6 +892,8 @@ public class TestFormulaArrayEvaluation {
                         (Supplier<Object>) () -> doubles.where("D_[i-1] < 0.0").size(), 1L},
                 new Object[] {"where string equals char literal",
                         (Supplier<Object>) () -> letters.where("S_[i-1] == 'a'").size(), 2L},
+                new Object[] {"where int equals double literal, a match filter that fails over",
+                        (Supplier<Object>) () -> ints.where("A_[i-1] == 0.0").size(), 1L},
                 new Object[] {"where apostrophe", (Supplier<Object>) () -> strings.where("S_[i-1] == \"it's\"").size(),
                         2L},
                 new Object[] {"where range apostrophe",

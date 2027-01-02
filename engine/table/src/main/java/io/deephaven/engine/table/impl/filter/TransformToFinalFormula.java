@@ -26,9 +26,9 @@ public enum TransformToFinalFormula implements WhereFilter.Visitor<WhereFilter> 
         if (filter instanceof AbstractConditionFilter
                 && ((AbstractConditionFilter) filter).hasConstantArrayAccess()) {
             final String reprint = ((AbstractConditionFilter) filter).getFormulaShiftedColumnDefinitions().getFirst();
-            // WhereFilterFactory's match and range filters take a literal's printed body as its value, and its
+            // WhereFilterFactory's match and range filters take a literal's printed body as its value, and their
             // patterns stop at a line terminator. The reprint holds a backslash or line terminator only inside a
-            // literal; without them it is read as the same filter unshifted would be.
+            // literal, so without them each literal's body is its value and those filters read it correctly.
             return readsAsWritten(reprint)
                     ? WhereFilterFactory.getExpression(reprint)
                     : ConditionFilter.createConditionFilter(reprint);
